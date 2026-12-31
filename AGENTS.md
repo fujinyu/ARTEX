@@ -160,7 +160,7 @@ ARTEX 仓库内的具体高危项（在通用项之外追加，一律先问再�
 
 ## 十一、ARTEX 构建与本地校验命令（改完必须跑）
 
-仓库**无 Makefile**，唯一构建入口是 `build.sh`；主产物单二进制 `./cmd/artex`；前端 `web/` 为 Next.js 静态导出，`npm run build:static` 产物同步进 `server/webui/dist` 后由 `-tags embedui` 嵌入。
+仓库**无 Makefile**，唯一构建入口是 `build.sh`；主产物单二进制 `./cmd/artex`；前端 `web/` 为 Next.js 静态导出。`npm run build:static` 本身只产出 `web/out`，把它搬进 `server/webui/dist` 的是 `build.sh` 里的 `rsync -a --delete web/out/ server/webui/dist/`，再由 `-tags embedui` 嵌入；单独跑 `build:static` 不会更新 `dist`。
 
 - 本地起服务：`./dev.sh`（后端 `:8787` / 流量代理 `:8788` / 前端 `:5173`，不嵌前端）。
 - 构建：`./build.sh`（当前平台）；`./build.sh --target windows/amd64`；`./build.sh --release`（全平台打包）。
@@ -187,6 +187,8 @@ ARTEX 仓库内的具体高危项（在通用项之外追加，一律先问再�
   ```
   未设 `ARTEX_PG_DSN` 时 `go test -p` 降为 1；设了则为 2（可用 `ARTEX_GO_TEST_P` 覆盖）。
 - 前端（**Node 22**，`build.sh` 要求 ≥ 20.9）：`(cd web && npm ci)` → `npx biome ci .`、`npx tsc --noEmit`、`node scripts/run-tests.mjs`、`npm run build:static`；内存 < 4 GiB 用 `NEXT_BUILD_CPUS=1 npm run build:static`。
+  - `web/out` 只在 `NEXT_EXPORT=1` 下生成（`build:static` 已内置该前缀，见 `web/next.config.mjs` 的 `output: "export"` 分支）；裸 `next build` 只产出 `.next/`，不会有 `out/`。判别看 `.next/export-marker.json` 的 `exportTrailingSlash`：`true` 才是静态导出。
+  - `build:static` 是 POSIX 前缀语法，PowerShell/cmd 下需先 `$env:NEXT_EXPORT="1"` 再 `npx next build`。
 - Shell：`shellcheck -S warning <改动的 .sh>`，并 `bash scripts/test-verify.sh` 确认本地命令与 CI 对齐。
 - **新增 `web/package.json` 的 `test:*` 脚本时，必须同步在 `.github/workflows/ci.yml` 的 `web` job 加对应步骤**。
 - Windows 缺 `go`/`gofmt` 时可 `GO_CMD=go.exe GOFMT_CMD=gofmt.exe bash scripts/verify.sh --go-only`。
@@ -291,11 +293,12 @@ ARTEX 仓库内的具体高危项（在通用项之外追加，一律先问再�
 ## Go开发工具
 - GOROOT= D:\develop\go1.27.5
 - MYSQL_HOME= D:\develop\MySQL\mysql-8.0.41-winx64
-- NODE_HOME= D:\nodejs\node-v16.20.0-win-x64
+- NODE_HOME= D:\nodejs\node-v22.17.1-win-x64
 - PYTHON_HOME= D:\develop\anaconda3
 
 > 工具链校正（AI 取版本时以左列为准，右列仅作本机安装位置）：
 > - Go：`go.mod` 钉 **go 1.26.12**，CI 与 `build.sh` 用它；本机 `D:\develop\go1.27.5` 高于项目版本，跑 `go mod tidy` 时注意别把新工具链的格式漂移写进 `go.mod`/`go.sum`。
 > - 数据库：**PostgreSQL**（`ARTEX_PG_DSN`），非 MySQL；`MYSQL_HOME` 对本仓库无效，勿据此建表或写 MySQL 方言 SQL。
-> - Node：Web 构建需 **Node 22**（下限 20.9）；`node-v16.20.0` 无法构建 `web/`，勿用。
+> - Node：Web 构建需 **Node 22**（下限 20.9）。`D:\nodejs\` 下并存 v10.24.1 / v14.21.3 / v16.13.x / v16.20.0 / v19.9.0 / v22.17.1，只有 v22.17.1 在用户 PATH 里；`node-v16.20.0` 等旧版无法构建 `web/`，勿挂进 PATH。
+> - 用户 PATH 写入：`HKCU\Environment` 的 `Path` 是 `REG_EXPAND_SZ` 且含 `%USERPROFILE%` 条目。追加路径必须用注册表 API 显式指定 `RegistryValueKind::ExpandString`；`[Environment]::SetEnvironmentVariable('Path',...,'User')` 会把它降级为 `REG_SZ`，使 `%USERPROFILE%` 变成字面量。改完需重启终端/IDE，已运行的进程仍持旧环境块。
 > - Python：`jepa_service/` 侧走 `uv` + `requirements.lock`，非 conda 直装。
