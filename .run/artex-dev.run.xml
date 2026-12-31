@@ -1,5 +1,5 @@
 <component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="artex dev (unisolated)" type="GoApplicationRunConfiguration" factoryName="Go Application">
+  <configuration default="false" name="artex-dev" type="GoApplicationRunConfiguration" factoryName="Go Application">
     <module name="ARTEX" />
     <working_directory value="$PROJECT_DIR$" />
     <parameters value="-data=$PROJECT_DIR$/data" />
