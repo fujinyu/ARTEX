@@ -1,6 +1,6 @@
 ---
 triggers: ipc, socket, pipe, binary, setuid
-chains: linux_priv_esc, windows_priv_esc
+chains: privilege_escalation
 priority: 22
 max_rounds: 1
 modes: mobile, host, whitebox

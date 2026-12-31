@@ -126,6 +126,6 @@ Keep a running list of every change made: object, attribute, prior value, new va
 
 ## 9. Related skills
 
-Built-in AD chain: `ad-recon-enum` → `ad-credential-access` → `ad-coercion-relay` · `ad-adcs-escalation` · `ad-acl-delegation-abuse`. For broader network engagements use `pentest-internal-network`; for evidence handling use `finding-evidence`; for web/API pivots after credentials are obtained use `api-security` and `api-recon`. Follow this contract's authorization, lockout, state-change and cleanup rules even when the referenced follow-on playbooks are not installed.
+Built-in AD chain: `ad-recon-enum` → `ad-credential-access` → `ad-coercion-relay` · `ad-adcs-escalation` · `ad-acl-delegation-abuse`. For evidence handling use `finding-evidence`; for web/API pivots after credentials are obtained use `api-security` and `api-recon`. Follow this contract's authorization, lockout, state-change and cleanup rules even when the referenced follow-on playbooks are not installed.
 
 Attribution: adapted from the `neurosploit-rs` AD skills library (MIT License, Joas A Santos & Red Team Leaders).

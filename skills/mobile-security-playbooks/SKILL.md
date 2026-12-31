@@ -5,7 +5,7 @@ description: "Invoke this skill for authorized mobile application security testi
 
 # Mobile security playbooks
 
-Authorized mobile targets only. Use with ARTEX's `android-surface`, `android-device` and `pentest-mobile` skills.
+Authorized mobile targets only. Use with ARTEX's `android-surface` and `android-device` skills.
 
 ## References
 

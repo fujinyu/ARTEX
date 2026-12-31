@@ -21,4 +21,4 @@ Authorized bug bounty / responsible-disclosure programs only. This skill adapts 
 5. Report only real impact and quantify it: who is affected, what they lose, preconditions and the minimal fix. No DoS or data exfiltration beyond the minimum authorized proof.
 6. Avoid out-of-scope or third-party targets; a redirect, DNS alias or proxy route to a denied host remains denied.
 
-Companion skills: `pentest-web-methodology`, `web-payloads-advanced`, `api-security`, `api-recon` and `finding-evidence` for ARTEX evidence gates and reporting.
+Companion skills: `pentest-web-methodology`, `vulnerability-playbooks`, `api-security`, `api-recon` and `finding-evidence` for ARTEX evidence gates and reporting.
