@@ -1,0 +1,17 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="artex dev (unisolated)" type="GoApplicationRunConfiguration" factoryName="Go Application">
+    <module name="ARTEX" />
+    <working_directory value="$PROJECT_DIR$" />
+    <parameters value="-data=$PROJECT_DIR$/data" />
+    <envs>
+      <env name="ARTEX_ALLOW_UNISOLATED" value="1" />
+      <env name="ARTEX_SKILL_DIR" value="$PROJECT_DIR$/skills" />
+      <env name="ARTEX_JWT_KEY_DIR" value="$PROJECT_DIR$/keys" />
+    </envs>
+    <kind value="FILE" />
+    <package value="github.com/Autumn-27/artex" />
+    <directory value="$PROJECT_DIR$" />
+    <filePath value="$PROJECT_DIR$/cmd/artex/main.go" />
+    <method v="2" />
+  </configuration>
+</component>
