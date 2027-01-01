@@ -517,6 +517,36 @@ func TestFindingTrafficUTF8SegmentsAndInheritedWrites(t *testing.T) {
 			t.Fatal("export omitted evidence ID", format)
 		}
 	}
+	// SARIF locates a finding by the endpoint its evidence was captured at, not
+	// by the binding id, so it is asserted on its own terms: the wiring, the
+	// media type and a document a platform can parse.
+	wSarif := req("GET", fmt.Sprintf("/api/exploration/findings/export?scope=selected&ids=%d&format=sarif", f.FindingID), "")
+	if wSarif.Code != 200 {
+		t.Fatal("sarif", wSarif.Code, wSarif.Body)
+	}
+	if ct := wSarif.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/sarif+json") {
+		t.Fatal("sarif content type", ct)
+	}
+	var sarif struct {
+		Version string `json:"version"`
+		Runs    []struct {
+			Results []struct {
+				RuleID     string `json:"ruleId"`
+				Properties struct {
+					FindingID int64 `json:"artexFindingId"`
+				} `json:"properties"`
+			} `json:"results"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(wSarif.Body.Bytes(), &sarif); err != nil {
+		t.Fatal("sarif does not parse", err)
+	}
+	if sarif.Version != "2.1.0" || len(sarif.Runs) != 1 || len(sarif.Runs[0].Results) != 1 {
+		t.Fatalf("sarif shape = %+v", sarif)
+	}
+	if got := sarif.Runs[0].Results[0]; got.RuleID == "" || got.Properties.FindingID != f.FindingID {
+		t.Fatalf("sarif result = %+v", got)
+	}
 }
 
 func TestFindingsZipLongNonASCIINameStaysUTF8(t *testing.T) {
