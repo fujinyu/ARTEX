@@ -3099,5 +3099,15 @@
   "Heavy worker memory profile is no longer available. Switched to standard.": "El perfil de memoria del worker pesado ya no está disponible. Se cambió a estándar.",
   "Could not verify the worker memory profile. Switched to standard.": "No se pudo verificar el perfil de memoria del worker. Se cambió a estándar.",
   "Task creation could not be confirmed. Check the task list before retrying.": "No se pudo confirmar la creación de la tarea. Revisa la lista de tareas antes de volver a intentarlo.",
-  "The server did not confirm the heavy profile. Check the task list before retrying.": "El servidor no confirmó el perfil pesado. Revisa la lista de tareas antes de volver a intentarlo."
+  "The server did not confirm the heavy profile. Check the task list before retrying.": "El servidor no confirmó el perfil pesado. Revisa la lista de tareas antes de volver a intentarlo.",
+  "Project docs": "Documentos del proyecto",
+  "Background for this task: scope notes, API docs, architecture write-ups. The agent reads them while it works. Up to 16 MiB per file, 20 files per task; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.": "Contexto de esta tarea: notas de alcance, docs de API, descripciones de arquitectura. El agente los lee mientras trabaja. Hasta 16 MiB por archivo y 20 archivos por tarea; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.",
+  "Upload documents": "Subir documentos",
+  "No project documents": "Sin documentos del proyecto",
+  "Upload the target's documents so the agent starts from the same background you have.": "Sube los documentos del objetivo para que el agente empiece con el mismo contexto que tú.",
+  "Delete \"{name}\"?": "¿Eliminar \"{name}\"?",
+  "The document leaves the task context immediately. Re-upload it if the agent needs it again.": "El documento sale del contexto de la tarea de inmediato. Vuelve a subirlo si el agente lo necesita.",
+  "Delete document": "Eliminar documento",
+  "{count} documents uploaded": "{count} documentos subidos",
+  "Some documents failed to upload": "Algunos documentos no se pudieron subir"
 }

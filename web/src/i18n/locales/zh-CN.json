@@ -3099,5 +3099,15 @@
   "Heavy worker memory profile is no longer available. Switched to standard.": "重型 worker 内存档位已不可用，已切换为标准档位。",
   "Could not verify the worker memory profile. Switched to standard.": "无法验证 worker 内存档位，已切换为标准档位。",
   "Task creation could not be confirmed. Check the task list before retrying.": "无法确认任务是否已创建。请先查看任务列表，再决定是否重试。",
-  "The server did not confirm the heavy profile. Check the task list before retrying.": "服务端未确认重型内存档位。请先查看任务列表，再决定是否重试。"
+  "The server did not confirm the heavy profile. Check the task list before retrying.": "服务端未确认重型内存档位。请先查看任务列表，再决定是否重试。",
+  "Project docs": "项目资料",
+  "Background for this task: scope notes, API docs, architecture write-ups. The agent reads them while it works. Up to 16 MiB per file, 20 files per task; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.": "本任务的背景资料：测试范围说明、API 文档、架构说明。Agent 在工作中会读取它们。单文件最大 16 MiB，每个任务最多 20 个文件；支持 .md、.txt、.csv、.json、.yaml、.yml、.docx、.pdf。",
+  "Upload documents": "上传资料",
+  "No project documents": "暂无项目资料",
+  "Upload the target's documents so the agent starts from the same background you have.": "上传目标相关的文档，让 Agent 从与你相同的背景开始工作。",
+  "Delete \"{name}\"?": "删除“{name}”？",
+  "The document leaves the task context immediately. Re-upload it if the agent needs it again.": "该资料会立即移出任务上下文。如果 Agent 还需要，请重新上传。",
+  "Delete document": "删除资料",
+  "{count} documents uploaded": "已上传 {count} 份资料",
+  "Some documents failed to upload": "部分资料上传失败"
 }

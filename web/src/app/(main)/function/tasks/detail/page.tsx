@@ -59,6 +59,7 @@ import { AssetsTab } from "./_tabs/assets-tab";
 import { BroadcastTab } from "./_tabs/broadcast-tab";
 import { CoverageGraphTab } from "./_tabs/coverage-graph-tab";
 import { CredentialsTab } from "./_tabs/credentials-tab";
+import { DocsTab } from "./_tabs/docs-tab";
 import { FindingsTab } from "./_tabs/findings-tab";
 import { GraphTab } from "./_tabs/graph-tab";
 import { InterceptTab } from "./_tabs/intercept-tab";
@@ -77,6 +78,7 @@ const TABS = [
   { value: "retests", label: t("Retests") },
   { value: "assets", label: t("Test assets") },
   { value: "credentials", label: t("Credentials") },
+  { value: "docs", label: t("Project docs") },
   { value: "coverage", label: t("Asset coverage") },
   { value: "intercept", label: t("Interception approval") },
   { value: "report", label: t("Report") },
@@ -582,6 +584,9 @@ function TaskDetailInner() {
         </TabsContent>
         <TabsContent value="credentials" className="mt-0">
           <CredentialsTab taskId={id} />
+        </TabsContent>
+        <TabsContent value="docs" className="mt-0">
+          <DocsTab key={id} taskId={id} />
         </TabsContent>
         <TabsContent value="coverage" className="mt-0">
           <CoverageGraphTab taskId={id} coverageEnabled={task?.coverage_enabled !== false} />

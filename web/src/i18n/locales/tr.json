@@ -3099,5 +3099,15 @@
   "Heavy worker memory profile is no longer available. Switched to standard.": "Ağır worker bellek profili artık kullanılamıyor. Standarda geçildi.",
   "Could not verify the worker memory profile. Switched to standard.": "Worker bellek profili doğrulanamadı. Standarda geçildi.",
   "Task creation could not be confirmed. Check the task list before retrying.": "Görevin oluşturulduğu doğrulanamadı. Tekrar denemeden önce görev listesini kontrol edin.",
-  "The server did not confirm the heavy profile. Check the task list before retrying.": "Sunucu ağır profili doğrulamadı. Tekrar denemeden önce görev listesini kontrol edin."
+  "The server did not confirm the heavy profile. Check the task list before retrying.": "Sunucu ağır profili doğrulamadı. Tekrar denemeden önce görev listesini kontrol edin.",
+  "Project docs": "Proje belgeleri",
+  "Background for this task: scope notes, API docs, architecture write-ups. The agent reads them while it works. Up to 16 MiB per file, 20 files per task; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.": "Bu görev için arka plan: kapsam notları, API belgeleri, mimari açıklamalar. Ajan çalışırken bunları okur. Dosya başına en fazla 16 MiB, görev başına 20 dosya; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.",
+  "Upload documents": "Belge yükle",
+  "No project documents": "Proje belgesi yok",
+  "Upload the target's documents so the agent starts from the same background you have.": "Ajanın sizinle aynı arka planla başlaması için hedefin belgelerini yükleyin.",
+  "Delete \"{name}\"?": "\"{name}\" silinsin mi?",
+  "The document leaves the task context immediately. Re-upload it if the agent needs it again.": "Belge görev bağlamından hemen çıkar. Ajan yeniden gereksinirse tekrar yükleyin.",
+  "Delete document": "Belgeyi sil",
+  "{count} documents uploaded": "{count} belge yüklendi",
+  "Some documents failed to upload": "Bazı belgeler yüklenemedi"
 }

@@ -3099,5 +3099,15 @@
   "Heavy worker memory profile is no longer available. Switched to standard.": "Das Speicherprofil „Erhöht“ ist nicht mehr verfügbar. Es wurde auf „Standard“ umgestellt.",
   "Could not verify the worker memory profile. Switched to standard.": "Das Speicherprofil des Workers konnte nicht überprüft werden. Es wurde auf „Standard“ umgestellt.",
   "Task creation could not be confirmed. Check the task list before retrying.": "Die Erstellung der Aufgabe konnte nicht bestätigt werden. Prüfe die Aufgabenliste, bevor du es erneut versuchst.",
-  "The server did not confirm the heavy profile. Check the task list before retrying.": "Der Server hat das Profil „Erhöht“ nicht bestätigt. Prüfe die Aufgabenliste, bevor du es erneut versuchst."
+  "The server did not confirm the heavy profile. Check the task list before retrying.": "Der Server hat das Profil „Erhöht“ nicht bestätigt. Prüfe die Aufgabenliste, bevor du es erneut versuchst.",
+  "Project docs": "Projektunterlagen",
+  "Background for this task: scope notes, API docs, architecture write-ups. The agent reads them while it works. Up to 16 MiB per file, 20 files per task; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.": "Hintergrund für diese Aufgabe: Scope-Notizen, API-Dokumentation, Architekturbeschreibungen. Der Agent liest sie während der Arbeit. Bis 16 MiB pro Datei, 20 Dateien pro Aufgabe; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.",
+  "Upload documents": "Dokumente hochladen",
+  "No project documents": "Keine Projektunterlagen",
+  "Upload the target's documents so the agent starts from the same background you have.": "Lade die Dokumente des Ziels hoch, damit der Agent mit demselben Hintergrund startet wie du.",
+  "Delete \"{name}\"?": "„{name}“ löschen?",
+  "The document leaves the task context immediately. Re-upload it if the agent needs it again.": "Das Dokument verlässt sofort den Aufgabenkontext. Lade es erneut hoch, wenn der Agent es wieder braucht.",
+  "Delete document": "Dokument löschen",
+  "{count} documents uploaded": "{count} Dokumente hochgeladen",
+  "Some documents failed to upload": "Einige Dokumente konnten nicht hochgeladen werden"
 }

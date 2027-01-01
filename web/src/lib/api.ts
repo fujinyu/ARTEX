@@ -16,7 +16,7 @@ import { clearSession } from "@/lib/auth";
 import type { ChatMention } from "@/lib/chat-mentions";
 import { shouldUseChunkedUpload, type UploadOptions, uploadFilesChunked } from "@/lib/chunked-upload";
 import { MOCK } from "@/lib/mock/enabled";
-import { mockHandle } from "@/lib/mock/handler";
+import { mockAddProjectDoc, mockHandle } from "@/lib/mock/handler";
 import { SSEStream } from "@/lib/sse";
 import type {
   ActiveFindingRetest,
@@ -121,6 +121,7 @@ import type {
   TaskGoal,
   TaskLLMResolutions,
   TaskNode,
+  TaskProjectDoc,
   TaskScopeRow,
   TaskTemplate,
   TokenTotal,
@@ -526,6 +527,22 @@ export const api = {
   addTaskCredential: (id: string, input: TaskCredentialInput) =>
     post<TaskCredential>(`/tasks/${id}/credentials`, input),
   deleteTaskCredential: (id: string, cid: number) => del(`/tasks/${id}/credentials/${cid}`),
+  // ---- task project docs (operator background documents; POST is multipart) ----
+  projectDocs: {
+    list: (taskId: string) => get<{ items: TaskProjectDoc[] }>(`/tasks/${taskId}/project-docs`),
+    upload: async (taskId: string, file: File) => {
+      // A FormData body never reaches mockHandle, so the demo store is written here instead.
+      if (MOCK) return mockAddProjectDoc(taskId, file);
+      const fd = new FormData();
+      fd.append("file", file);
+      // No Content-Type: the browser sets the multipart boundary.
+      const r = await apiFetch(`/tasks/${taskId}/project-docs`, { method: "POST", body: fd });
+      if (!r.ok) throw new ApiError(await errorMessage(r, t("Upload failed: {error}", { error: r.status })), r.status);
+      return r.json() as Promise<TaskProjectDoc>;
+    },
+    // 204 on success; http() already maps it to undefined.
+    remove: (taskId: string, docId: number) => del<void>(`/tasks/${taskId}/project-docs/${docId}`),
+  },
   renameTaskCategory: (id: number, name: string) => patch<TaskCategory>(`/task-categories/${id}`, { name }),
   deleteTaskCategory: (id: number) => del<{ deleted: number }>(`/task-categories/${id}`),
   updateTaskCategory: (taskId: string, categoryId?: number) =>

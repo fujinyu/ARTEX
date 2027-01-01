@@ -3099,5 +3099,15 @@
   "Heavy worker memory profile is no longer available. Switched to standard.": "O perfil de memória do worker pesado não está mais disponível. Alternado para padrão.",
   "Could not verify the worker memory profile. Switched to standard.": "Não foi possível verificar o perfil de memória do worker. Alternado para padrão.",
   "Task creation could not be confirmed. Check the task list before retrying.": "Não foi possível confirmar a criação da tarefa. Verifique a lista de tarefas antes de tentar novamente.",
-  "The server did not confirm the heavy profile. Check the task list before retrying.": "O servidor não confirmou o perfil pesado. Verifique a lista de tarefas antes de tentar novamente."
+  "The server did not confirm the heavy profile. Check the task list before retrying.": "O servidor não confirmou o perfil pesado. Verifique a lista de tarefas antes de tentar novamente.",
+  "Project docs": "Documentos do projeto",
+  "Background for this task: scope notes, API docs, architecture write-ups. The agent reads them while it works. Up to 16 MiB per file, 20 files per task; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.": "Contexto desta tarefa: notas de escopo, docs de API, descrições de arquitetura. O agente os lê durante o trabalho. Até 16 MiB por arquivo e 20 arquivos por tarefa; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.",
+  "Upload documents": "Enviar documentos",
+  "No project documents": "Nenhum documento do projeto",
+  "Upload the target's documents so the agent starts from the same background you have.": "Envie os documentos do alvo para que o agente comece com o mesmo contexto que você.",
+  "Delete \"{name}\"?": "Excluir \"{name}\"?",
+  "The document leaves the task context immediately. Re-upload it if the agent needs it again.": "O documento sai do contexto da tarefa imediatamente. Envie-o novamente se o agente precisar dele.",
+  "Delete document": "Excluir documento",
+  "{count} documents uploaded": "{count} documentos enviados",
+  "Some documents failed to upload": "Alguns documentos não puderam ser enviados"
 }

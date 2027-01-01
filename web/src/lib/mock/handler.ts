@@ -31,6 +31,7 @@ import type {
   TaskAssetScopeMutation,
   TaskCategory,
   TaskLLMResolution,
+  TaskProjectDoc,
   TaskScopeRow,
   TaskTemplate,
   TrafficEvidenceRole,
@@ -250,6 +251,9 @@ let nextMockTaskArchiveID = 1;
 const mockTaskAssetIDs = new Map(D.tasks.map((task, index) => [task.id, index + 1]));
 const mockTaskScopes = new Map<string, TaskScopeRow[]>();
 const mockDreamerSettings = new Map<string, { enabled: boolean; revision: string }>();
+// Operator project documents: metadata only, like the real API view.
+const mockProjectDocs = new Map<string, TaskProjectDoc[]>();
+let nextMockProjectDocID = 1;
 type MockTaskAssetSource = Pick<Asset, "task_source" | "task_source_summary" | "task_source_node_id">;
 const mockTaskAssetSources = new Map<string, MockTaskAssetSource>();
 let nextMockTaskAssetID = D.tasks.length + 1;
@@ -1049,6 +1053,22 @@ function parseBody(body?: BodyInit | null): Record<string, unknown> {
   }
 }
 
+// mockAddProjectDoc records an uploaded document in the demo store. api.projectDocs.upload
+// calls it directly: a FormData body carries no JSON, so it never reaches mockHandle.
+export function mockAddProjectDoc(taskID: string, file: File): TaskProjectDoc {
+  const dot = file.name.lastIndexOf(".");
+  const doc: TaskProjectDoc = {
+    id: nextMockProjectDocID++,
+    name: file.name,
+    ext: dot > 0 ? file.name.slice(dot).toLowerCase() : "",
+    to_context: true,
+    size_bytes: file.size,
+    created_at: new Date().toISOString(),
+  };
+  mockProjectDocs.set(taskID, [...(mockProjectDocs.get(taskID) ?? []), doc]);
+  return doc;
+}
+
 export async function mockHandle<T>(method: string, rawPath: string, body?: BodyInit | null): Promise<T> {
   advanceMockRetests();
   await delay();
@@ -1658,6 +1678,19 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     mockTaskScopes.set(
       seg[1],
       (mockTaskScopes.get(seg[1]) ?? []).filter((row) => row.id !== id),
+    );
+    return { ok: true };
+  }
+
+  // ── Task project documents (upload goes through mockAddProjectDoc) ──
+  if (seg[0] === "tasks" && seg[2] === "project-docs" && seg.length === 3 && m === "GET") {
+    return { items: mockProjectDocs.get(seg[1]) ?? [] };
+  }
+  if (seg[0] === "tasks" && seg[2] === "project-docs" && seg.length === 4 && m === "DELETE") {
+    const id = Number(seg[3]);
+    mockProjectDocs.set(
+      seg[1],
+      (mockProjectDocs.get(seg[1]) ?? []).filter((doc) => doc.id !== id),
     );
     return { ok: true };
   }

@@ -1634,6 +1634,19 @@ export type TaskCredential = TaskCredentialInput & {
   updated_at: string;
 };
 
+// Operator project documents: background material (scope notes, API docs,
+// architecture write-ups) uploaded on the task detail page. The extracted text
+// stays server-side; the agent reaches it through the read_project_doc tool, so
+// the API view carries metadata only.
+export interface TaskProjectDoc {
+  id: number;
+  name: string;
+  ext: string;
+  to_context: boolean;
+  size_bytes: number;
+  created_at: string;
+}
+
 export interface AssetInterceptRule {
   id: number;
   enabled: boolean;

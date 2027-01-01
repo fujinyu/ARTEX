@@ -3099,5 +3099,15 @@
   "Heavy worker memory profile is no longer available. Switched to standard.": "Profil memori worker berat tidak lagi tersedia. Beralih ke standar.",
   "Could not verify the worker memory profile. Switched to standard.": "Tidak dapat memverifikasi profil memori worker. Beralih ke standar.",
   "Task creation could not be confirmed. Check the task list before retrying.": "Pembuatan tugas tidak dapat dikonfirmasi. Periksa daftar tugas sebelum mencoba lagi.",
-  "The server did not confirm the heavy profile. Check the task list before retrying.": "Server tidak mengonfirmasi profil berat. Periksa daftar tugas sebelum mencoba lagi."
+  "The server did not confirm the heavy profile. Check the task list before retrying.": "Server tidak mengonfirmasi profil berat. Periksa daftar tugas sebelum mencoba lagi.",
+  "Project docs": "Dokumen proyek",
+  "Background for this task: scope notes, API docs, architecture write-ups. The agent reads them while it works. Up to 16 MiB per file, 20 files per task; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.": "Latar belakang tugas ini: catatan cakupan, dokumen API, uraian arsitektur. Agen membacanya saat bekerja. Maksimum 16 MiB per berkas, 20 berkas per tugas; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.",
+  "Upload documents": "Unggah dokumen",
+  "No project documents": "Belum ada dokumen proyek",
+  "Upload the target's documents so the agent starts from the same background you have.": "Unggah dokumen target agar agen memulai dengan latar belakang yang sama seperti Anda.",
+  "Delete \"{name}\"?": "Hapus \"{name}\"?",
+  "The document leaves the task context immediately. Re-upload it if the agent needs it again.": "Dokumen langsung keluar dari konteks tugas. Unggah ulang jika agen membutuhkannya lagi.",
+  "Delete document": "Hapus dokumen",
+  "{count} documents uploaded": "{count} dokumen diunggah",
+  "Some documents failed to upload": "Sebagian dokumen gagal diunggah"
 }

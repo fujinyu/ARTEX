@@ -3099,5 +3099,15 @@
   "Heavy worker memory profile is no longer available. Switched to standard.": "Hồ sơ bộ nhớ worker nặng không còn khả dụng. Đã chuyển sang tiêu chuẩn.",
   "Could not verify the worker memory profile. Switched to standard.": "Không thể xác minh hồ sơ bộ nhớ worker. Đã chuyển sang tiêu chuẩn.",
   "Task creation could not be confirmed. Check the task list before retrying.": "Không thể xác nhận việc tạo tác vụ. Hãy kiểm tra danh sách tác vụ trước khi thử lại.",
-  "The server did not confirm the heavy profile. Check the task list before retrying.": "Máy chủ chưa xác nhận cấu hình nặng. Hãy kiểm tra danh sách tác vụ trước khi thử lại."
+  "The server did not confirm the heavy profile. Check the task list before retrying.": "Máy chủ chưa xác nhận cấu hình nặng. Hãy kiểm tra danh sách tác vụ trước khi thử lại.",
+  "Project docs": "Tài liệu dự án",
+  "Background for this task: scope notes, API docs, architecture write-ups. The agent reads them while it works. Up to 16 MiB per file, 20 files per task; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.": "Bối cảnh cho nhiệm vụ này: ghi chú phạm vi, tài liệu API, mô tả kiến trúc. Agent đọc chúng trong khi làm việc. Tối đa 16 MiB mỗi tệp, 20 tệp mỗi nhiệm vụ; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.",
+  "Upload documents": "Tải tài liệu lên",
+  "No project documents": "Chưa có tài liệu dự án",
+  "Upload the target's documents so the agent starts from the same background you have.": "Tải tài liệu của mục tiêu lên để Agent bắt đầu với cùng bối cảnh như bạn.",
+  "Delete \"{name}\"?": "Xóa \"{name}\"?",
+  "The document leaves the task context immediately. Re-upload it if the agent needs it again.": "Tài liệu rời khỏi bối cảnh nhiệm vụ ngay lập tức. Tải lại nếu Agent cần dùng.",
+  "Delete document": "Xóa tài liệu",
+  "{count} documents uploaded": "Đã tải {count} tài liệu lên",
+  "Some documents failed to upload": "Một số tài liệu tải lên thất bại"
 }

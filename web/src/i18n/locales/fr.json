@@ -3099,5 +3099,15 @@
   "Heavy worker memory profile is no longer available. Switched to standard.": "Le profil de mémoire worker lourd n'est plus disponible. Passage en standard.",
   "Could not verify the worker memory profile. Switched to standard.": "Impossible de vérifier le profil de mémoire du worker. Passage en standard.",
   "Task creation could not be confirmed. Check the task list before retrying.": "Impossible de confirmer la création de la tâche. Vérifiez la liste des tâches avant de réessayer.",
-  "The server did not confirm the heavy profile. Check the task list before retrying.": "Le serveur n’a pas confirmé le profil lourd. Vérifiez la liste des tâches avant de réessayer."
+  "The server did not confirm the heavy profile. Check the task list before retrying.": "Le serveur n’a pas confirmé le profil lourd. Vérifiez la liste des tâches avant de réessayer.",
+  "Project docs": "Documents projet",
+  "Background for this task: scope notes, API docs, architecture write-ups. The agent reads them while it works. Up to 16 MiB per file, 20 files per task; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.": "Contexte de cette tâche : notes de périmètre, documentation d’API, descriptions d’architecture. L’agent les lit pendant son travail. Jusqu’à 16 MiB par fichier et 20 fichiers par tâche ; .md, .txt, .csv, .json, .yaml, .yml, .docx, .pdf.",
+  "Upload documents": "Téléverser des documents",
+  "No project documents": "Aucun document projet",
+  "Upload the target's documents so the agent starts from the same background you have.": "Téléversez les documents de la cible pour que l’agent démarre avec le même contexte que vous.",
+  "Delete \"{name}\"?": "Supprimer « {name} » ?",
+  "The document leaves the task context immediately. Re-upload it if the agent needs it again.": "Le document quitte immédiatement le contexte de la tâche. Téléversez-le de nouveau si l’agent en a besoin.",
+  "Delete document": "Supprimer le document",
+  "{count} documents uploaded": "{count} documents téléversés",
+  "Some documents failed to upload": "Certains documents n’ont pas pu être téléversés"
 }
