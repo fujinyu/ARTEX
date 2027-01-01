@@ -194,6 +194,11 @@ type Result struct {
 	// Truncated marks a result whose evidence was cut by a byte ceiling or by the run
 	// budget expiring mid-template.
 	Truncated bool
+	// Suppressed names matches the template made but that were graded away as evidence,
+	// each prefixed with the reason code. A non-empty list on a no-hit result is the
+	// difference between "nothing matched" and "something matched and proved nothing",
+	// which is the difference that decides whether a template is worth rewriting.
+	Suppressed []string
 }
 
 // Skipped reports whether no traffic was sent for this result.
@@ -431,11 +436,13 @@ func execute(ctx context.Context, p *Poc, t Target, class Class, opt Options) Re
 		// when it asked to stop on match.
 		if res.Rule != "" {
 			res.Verdict = VerdictHit
+			st.guardFinalHit(&res, "")
 		}
 		return finish(res, st, res.Verdict == VerdictHit)
 	}
 	if st.evalBool(src, "template expression") {
 		res.Verdict = VerdictHit
+		st.guardFinalHit(&res, src)
 	}
 	return finish(res, st, res.Verdict == VerdictHit)
 }
@@ -443,6 +450,7 @@ func execute(ctx context.Context, p *Poc, t Target, class Class, opt Options) Re
 func finish(res Result, st *state, keepEvidence bool) Result {
 	res.Results = st.extracted
 	res.Errors = st.errs
+	res.Suppressed = st.suppressed
 	if !keepEvidence {
 		res.Evid = nil
 	}
@@ -498,6 +506,22 @@ func (s *state) runRule(ctx context.Context, rule Rule, t Target, opt Options, r
 	res.URL = out.FinalURL
 	if !s.evalRule(rule) {
 		return false, true, false
+	}
+	// The rule held, which keeps the chain going: StopIfMatch and the rule-key
+	// functions answer whether the exchange did what the template asked, and a body
+	// signature that fired on a fallback page still proves the request landed. What it
+	// must not do is leave evidence behind. Extractors read the fallback page too, so a
+	// graded-away match contributes nothing to the result, and no exchange is kept for
+	// it: an evidence directory full of 404 pages is how a false positive survives into
+	// a report.
+	switch s.classifyRuleHit(rule) {
+	case hitNone:
+		s.noteSuppressed("rule " + rule.Key + " held on the body alone at 404")
+		return true, true, false
+	case hitNeutral:
+		s.neutralRules = append(s.neutralRules, rule.Key)
+	default:
+		s.trustedHits++
 	}
 	s.applyExtractors(rule)
 	if len(res.Evid) < maxEvidence {

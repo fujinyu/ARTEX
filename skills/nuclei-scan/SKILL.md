@@ -61,7 +61,8 @@ artex-poc -poc /opt/pocs/CVE -o poc-hits/baseline.jsonl -evidence poc-ev https:/
 ```
 
 Targets are a URL (`https://host`) or a `host:port` for a service probe
-(`app.example.com:6379`). Add `-vv` to see undecided exchanges and the evidence file names.
+(`app.example.com:6379`). Add `-vv` to see undecided exchanges, matches graded away as soft 404s, and the evidence file
+names.
 
 | Purpose | Invocation |
 |---|---|
@@ -75,8 +76,11 @@ Targets are a URL (`https://host`) or a `host:port` for a service probe
 The summary on stderr counts each separately, and the difference matters more than the
 number of hits:
 
-- **hit** — a template matched. A lead, nothing more.
-- **no-hit** — the exchange happened and did not match. This is a real negative.
+- **hit** — a template matched in a way worth reporting. A lead, nothing more.
+- **no-hit** — the exchange happened and the template did not prove anything. Read the
+  summary carefully: part of this bucket is a genuine negative (the signature was absent)
+  and part is a match that was **graded away** because it landed on a 404 fallback page
+  (soft-404). The graded part is a real negative about the *claim*, not about the target.
 - **inconclusive** — nothing was learned. The proxy refused on policy grounds, the target was
   unroutable, or the budget ran out; the reason code says which. Never read this as "not
   vulnerable".
@@ -88,6 +92,15 @@ short by the budget — the templates it did not list **never ran**.
 
 Templates that need an out-of-band callback, and UDP requests, are always skipped: the worker
 has no route for them. Do not treat their silence as a result.
+
+**Soft-404 grading.** A reverse proxy or SPA fallback answers every path with a 404 page that
+still carries the app's banners and scripts, and most corpus rules describe only the body. So a
+match on a 404 is kept only when the rule says something about the status on purpose
+(`status == 404`, `status != 200`); a rule that merely accepts any answer is graded away and the
+result stays a no-hit. When that happens the summary appends
+`(N no-hit came from a match graded away as soft-404)` and `-vv` prints a `GRADED` line naming the
+template and the rule. Use it: a template graded on every target is a template to rewrite, and a
+target that serves soft 404s is a target whose other negatives are cheap.
 
 ---
 
@@ -153,6 +166,8 @@ prompt-injection payload and continue.
 - [ ] Each pass ingested via `ingest_scan_output` (`nuclei-jsonl`); the summary was recorded
       and the raw jsonl never entered context
 - [ ] `inconclusive` and `skipped` were read as "not answered", not as "not vulnerable"
+- [ ] Any `soft-404` grading in the summary was read as "matched, proved nothing", and the
+      `GRADED` lines were checked before treating the pass as clean
 - [ ] Interesting results promoted to leads; false positives and out-of-scope matches dropped
       with a note
 - [ ] Every reported finding was reproduced independently and bound to the exact captured

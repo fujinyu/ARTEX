@@ -345,6 +345,13 @@ func writeHitsTo(w io.Writer, results []poc.Result, evidence map[string][]string
 				fmt.Fprintf(w, "UNDECIDED %s on %s: %s\n", templateID(r), location(r), r.Errors[len(r.Errors)-1])
 			}
 		}
+		// Graded matches are printed with the verdict that hides them, so -vv answers
+		// "why did a template that matched report nothing" without re-running the pass.
+		for _, r := range results {
+			for _, s := range r.Suppressed {
+				fmt.Fprintf(w, "GRADED %s on %s: %s\n", templateID(r), location(r), s)
+			}
+		}
 	}
 }
 
@@ -352,7 +359,7 @@ func writeHitsTo(w io.Writer, results []poc.Result, evidence map[string][]string
 // inconclusive results are counted by reason so a reader can see what was never
 // attempted without reading the corpus.
 func summary(results []poc.Result, truncated bool) string {
-	var hit, noHit, undecided, skipped int
+	var hit, noHit, undecided, skipped, graded int
 	skipReasons := map[string]int{}
 	undecidedReasons := map[string]int{}
 	for _, r := range results {
@@ -361,6 +368,12 @@ func summary(results []poc.Result, truncated bool) string {
 			hit++
 		case poc.VerdictNoHit:
 			noHit++
+			// Counted where the verdict is, not across all results: a chain can grade one
+			// rule away and still hit on another, and that run gave the reader a hit, not
+			// a suppressed negative.
+			if len(r.Suppressed) > 0 {
+				graded++
+			}
 		case poc.VerdictInconclusive:
 			undecided++
 			undecidedReasons[orNone(r.Reason)]++
@@ -371,6 +384,12 @@ func summary(results []poc.Result, truncated bool) string {
 	}
 	out := fmt.Sprintf("artex-poc: %d evaluation(s): %d hit, %d no-hit, %d inconclusive, %d skipped",
 		len(results), hit, noHit, undecided, skipped)
+	// Counted apart from no-hit because the two answer different questions: a plain
+	// no-hit means the signature was absent, this means it was present and proved
+	// nothing. Dropping the line would make a fallback page look like a scanned target.
+	if graded > 0 {
+		out += fmt.Sprintf(" (%d no-hit came from a match graded away as %s)", graded, poc.ReasonSoft404)
+	}
 	if s := reasonList(skipReasons); s != "" {
 		out += " (skipped: " + s + ")"
 	}

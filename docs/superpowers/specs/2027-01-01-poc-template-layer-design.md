@@ -187,6 +187,8 @@ ingest_scan_output(format="nuclei-jsonl", path="poc-hits.jsonl")
 
 stdout 上给人类可读汇总：命中 N、未命中 M、不确定 I、跳过 K。跳过必须显式可见，不得静默消失——否则 agent 会把"没跑"读成"没漏洞"。两类分开带原因码分桶：跳过侧 `brute-unimplemented`（原 `class-brute`，2027-01-01 随开关取消一并改名，见 §7.3）、`class-write`、`unclassified`、`oob-required`、`no-udp-egress`、`budget`；不确定侧带上 **egress 的原因码**（`proxy-denied`、`net-unreach`、`host-unreach`、`proxy-timeout`、`budget` 等，来自 `internal/socksconn` 对 SOCKS5 应答码与故障的分类），这样运维能区分"这个靶标被出口策略挡了"和"探测超时了"。`conn-refused`（应答 0x05）是唯一不进取向不确定桶的应答码：那是目标自己的拒绝，记为未命中。**实现补充**：`no-udp-egress` 落在跳过桶而不是不确定桶——UDP 在选路前就被类闸门拦下，从未对目标发出任何东西；发送层那个 `ErrUnsupportedTransport` 因此只对未覆盖的 transport 生效，不复用这个码，因为那会是报告一个错误本身没有携带的事实。
 
+**404 证据分级（2027-01-01 追加，见 §14）**：命中数之外还要区分"签名字符不在"与"签名在但证明不了"。落在 404 上的 body 签名若其表达式本身不刻意谈状态码，则不计为命中——**verdict 仍是 `no-hit`，但命中抑制单独记账**：`Result.Suppressed` 带 `soft-404` 前缀的原因，CLI 汇总里自己成一桶（`N no-hit came from a match graded away as soft-404`），`-vv` 打 `GRADED` 明细。被分级的命中不进 JSONL、不进证据目录，`Hit` 记录也不新增字段——抑制只存在于运行汇总里，因为对外契约是"这行断言匹配过"，而它没有断言的权利。
+
 ---
 
 ## 7. 危险类判定与闸门
@@ -410,8 +412,8 @@ Windows 本机注意：`core.autocrlf=true` 会让 `gofmt -l .` 全线误报，�
 
 ## 14. 下一轮候选（本轮明确排除，避免顺手做）
 
-- OOB 接入：把面板 `oob.Store` 的 token 化回调域送进 worker，需先解决 worker→面板路由与 egress 允许清单。
+- OOB 接入（**2027-01-01 更正了一处前提**）：先前记为"需先解决 worker→面板路由与 egress 允许清单"，实测方向反了。回调是 **目标→面板监听器**，worker 只需把 URL 发出去，不需要面板反向连进容器，所以阻塞点不是路由。面板侧已有 `oob.Store`（`Allocate`/`ValidToken`/`RecordCallback`/`Interactions`）与 HTTP-only 的 `oob.Listener`（绑 `ARTEX_OOB_HTTP_ADDR`，无 DNS 监听），agent 侧已有 `oob_probe` 工具与 `traffic/oob.go` 的自动确认链。缺的是三件：worker 拿 token 的分配通道、`poc/expr` 里 Lscan 那套 DSL 面（`oobCheck(protocol, seconds)`、`oob.URL/Host/DNS`、`oobCheckToken`/`oobEvidence`，模型层 `model.go` 已能识别这些 needle 但 `funcs.go` 未注册）、以及无 DNS 监听器时 `ClassOOB` 里 DNS 型模板怎么判。
 - 按 `fingerprint.webtech` 命中的 `technologies` 选模板子集，把 1698 条压成每目标几十条。
-- 误报基线：移植 `notfound.go` 的 287 行"目标不存在页面"指纹。
-- 爆破引擎与 `pkg/smb` / `pkg/gosnmp` / `pkg/exploit`（清单第 4-5 项，仍待风险判定）。
+- ~~误报基线：移植 `notfound.go` 的 287 行"目标不存在页面"指纹。~~ **已完成（2027-01-01）**：落点 `poc/notfound.go`。先前把它记成" captured 404 页面基线比对"是错的——它是**规则文本分级器**（把状态码换成 200 反事实重算，判断这条表达式是否真的在乎状态码），因此零外部依赖。两处刻意不移植：上游那份程序级响应缓存（本层不发请求，无缓存可省），以及 OOB 证明分支（`runTemplate` 在发出规则前就拒发回调模板，该分支到不了，随 OOB 后端一起回来）。实测暴露面：1966 条 body 签名规则里 1659 条本就约束状态码（不受影响），307 条状态码盲，其中 253 条是 banner 形（分级收益）、54 条是回显形（分级代价，约 1:4.7）；这 54 条里含 404 页反射注入 token 的真证明（反射型 XSS、Struts OGNL 标记），是否给回显开例外由这组数字决定，本轮按批准设计不做。
+- 爆破引擎与 `pkg/smb` / `pkg/gosnmp` / `pkg/exploit`（清单第 4-5 项，仍待风险判定）。范围已收窄为 **只做 PoC 模板的 `brute:` 块**：上游 `brute.go` 本体只有 111 行纯组合逻辑（`bruteLimit = 2000`，等长按短表对齐、否则笛卡尔积截断），真实成本在预算计量、guard 风险判定与 payload 来源，不在这段移植。
 - SOCKS5 去重（部分完成，2027-01-01）：`cmd/artex-fingerprint` 已迁到 `internal/socksconn`，本地那份 CONNECT 客户端删除，仓库里 SOCKS5 回复码表从两份收敛为一份；迁移连着它原有的真·假代理固定用例一起走，回复码逐码断言未减。`cmd/artex-adb*` / `cmd/artex-nmap` / `cmd/artex-egress-proxy` 仍各自实现，其中 nmap 的 `replyState` 默认口径与共享表有一处不同（其它回复码报 `proxy-error` 而非 `proxy-failure`），并合需要先定哪个是准的。本轮决策 5 明确推迟了这笔债，迁移应连着既有固定用例一起搬，不能只挪代码。

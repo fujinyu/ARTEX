@@ -68,6 +68,13 @@ type state struct {
 	// class suppresses redirect following, because a 30x answer would repeat a request
 	// that already landed state on the target.
 	class Class
+	// trustedHits and neutralRules carry the 404 evidence grading across a template's
+	// rule chain: how many matches are worth reporting, and which ones were only a
+	// request-completion gate. See notfound.go.
+	trustedHits  int
+	neutralRules []string
+	// suppressed records matches that were graded away, bounded by maxSuppressed.
+	suppressed []string
 }
 
 // newState builds the namespace every template may assume before its first set

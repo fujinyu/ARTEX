@@ -464,3 +464,111 @@ func TestHelpStatesTheDefaultSurface(t *testing.T) {
 // ingestHint is the sentence that tells the agent what to do with the file. A tool
 // whose output nobody knows how to ingest is a tool whose findings never reach the graph.
 const ingestHint = "ingest_scan_output"
+
+// gradedResult is a 404 that matched a body signature and was graded away. The verdict is
+// the same one a target that has nothing to do reports, so the only thing separating "not
+// vulnerable" from "matched and proved nothing" is what these two functions print.
+func gradedResult() poc.Result {
+	return poc.Result{
+		Verdict: poc.VerdictNoHit,
+		Poc:     &poc.Poc{ID: "graded-demo", File: "graded-demo.yaml"},
+		Target:  poc.Target{Scheme: "http", Host: "target.invalid", Port: 8080},
+		URL:     "http://target.invalid:8080/missing",
+		Suppressed: []string{
+			poc.ReasonSoft404 + ": rule r0 held on the body alone at 404",
+		},
+	}
+}
+
+// cleanResult is the negative a graded match is easily mistaken for: nothing matched, and
+// nothing was thrown away to reach that answer.
+func cleanResult() poc.Result {
+	return poc.Result{
+		Verdict: poc.VerdictNoHit,
+		Poc:     &poc.Poc{ID: "clean", File: "clean.yaml"},
+		Target:  poc.Target{Scheme: "http", Host: "target.invalid", Port: 8080},
+		URL:     "http://target.invalid:8080/",
+	}
+}
+
+func hitResult() poc.Result {
+	return poc.Result{
+		Verdict: poc.VerdictHit,
+		Poc:     &poc.Poc{ID: "real-hit", File: "real-hit.yaml"},
+		Target:  poc.Target{Scheme: "http", Host: "target.invalid", Port: 8080},
+		URL:     "http://target.invalid:8080/debug",
+		Rule:    "r0",
+	}
+}
+
+func TestGradedMatchIsCountedApartFromACleanNegative(t *testing.T) {
+	results := []poc.Result{gradedResult(), cleanResult()}
+	sum := summary(results, false)
+	if !strings.Contains(sum, "2 no-hit") {
+		t.Fatalf("summary = %q, want both still counted as negatives\n%s", sum, sum)
+	}
+	want := "1 no-hit came from a match graded away as " + poc.ReasonSoft404
+	if !strings.Contains(sum, want) {
+		t.Fatalf("summary = %q, want %q", sum, want)
+	}
+
+	// The clause belongs only to runs that graded something; a clean sweep must not
+	// acquire vocabulary it did not earn.
+	if s := summary([]poc.Result{cleanResult()}, false); strings.Contains(s, "graded") {
+		t.Fatalf("summary of a clean negative mentions grading: %q", s)
+	}
+
+	// A chain can grade one rule away and still hit on another. That run answered the
+	// reader's question, so it must not also be counted as a suppressed negative.
+	mixed := hitResult()
+	mixed.Suppressed = gradedResult().Suppressed
+	if s := summary([]poc.Result{mixed}, false); strings.Contains(s, "graded") {
+		t.Fatalf("summary of a hit whose chain graded one rule mentions grading: %q", s)
+	}
+}
+
+func TestGradedMatchDetailNeedsVerbose(t *testing.T) {
+	results := []poc.Result{gradedResult()}
+	var quiet strings.Builder
+	writeHitsTo(&quiet, results, nil, false)
+	if quiet.Len() != 0 {
+		t.Fatalf("quiet output = %q, want nothing: a graded match is not a hit", quiet.String())
+	}
+
+	var out strings.Builder
+	writeHitsTo(&out, results, nil, true)
+	text := out.String()
+	if strings.Contains(text, "HIT ") {
+		t.Fatalf("a graded match must never print as a hit:\n%s", text)
+	}
+	if !strings.Contains(text, "GRADED graded-demo on http://target.invalid:8080/missing") {
+		t.Fatalf("verbose output omits the graded detail:\n%s", text)
+	}
+	if !strings.Contains(text, poc.ReasonSoft404) {
+		t.Fatalf("verbose output omits the reason code:\n%s", text)
+	}
+}
+
+func TestGradedMatchStaysOutOfEveryDeliverable(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "hits.jsonl")
+	results := []poc.Result{gradedResult(), hitResult()}
+
+	n, err := writeHits(out, results, "test-run")
+	if err != nil {
+		t.Fatalf("writeHits: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("hits written = %d, want only the real hit", n)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("read hits: %v", err)
+	}
+	if strings.Contains(string(data), "graded-demo") {
+		t.Fatalf("the graded match reached the nuclei JSONL, where it would become a finding:\n%s", data)
+	}
+	if !strings.Contains(string(data), "real-hit") {
+		t.Fatalf("the real hit is missing from the JSONL:\n%s", data)
+	}
+}

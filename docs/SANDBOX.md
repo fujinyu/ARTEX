@@ -311,6 +311,17 @@ a finding takes the `-evidence <dir>` exchange plus an independent reproduction.
 Work is bounded per run, and a run that reaches the budget exits non-zero and
 says which templates never ran.
 
+A match is not automatically kept. Most corpus templates describe only a response
+body, and a reverse proxy or SPA fallback answers every path with a 404 page that
+carries those same strings, so a match on a 404 is kept only when the rule says
+something about the status deliberately (`status == 404`, `status != 200`); a rule
+that merely accepts any answer is graded away and the result stays a miss. The
+verdict does not gain a fifth value, because the exchange did happen and did
+answer as described — what is missing is the right to call that proof. The
+suppression is accounted separately instead: the stderr summary reports how many
+misses came from a graded match, and `-vv` names the template and rule. Graded
+matches reach neither the JSONL nor the evidence directory.
+
 In required mode, a finding retest gets its own worker, egress proxy and
 workspace at `tasks/retest-<conversation-id>`. Bash and the confined file tools
 share that workspace. The first retest turn inherits the source task's current
