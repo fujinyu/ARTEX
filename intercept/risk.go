@@ -65,6 +65,15 @@ var shellSignals = []riskSignal{
 		`/dev/tcp/|\b(nc|ncat)\b[^;&|]*\s-e(\s|$)`),
 	reSignal("network scanner (nmap, artex-fingerprint, nuclei, sqlmap, ffuf, hydra, masscan, dalfox)", 30,
 		`\b(nmap|artex-fingerprint|nuclei|sqlmap|ffuf|hydra|masscan|dalfox)\b`),
+	// A template runner scores above a scanner: which bytes reach the target is decided
+	// by an advisory YAML file rather than by the command line, and part of that corpus
+	// changes state on the target. 40 over the shell base leaves an ordinary run at
+	// medium and puts one of the unlock flags at high, because that is the line where
+	// the run stops being read-only.
+	reSignal("PoC template runner (artex-poc sends payloads defined by corpus templates)", 40,
+		`\bartex-poc\b`),
+	reSignal("PoC runner unlocked for brute-force or state-changing templates", 20,
+		`\bartex-poc\b[^\n]*\s-allow-(brute|exploit)(\s|$)`),
 	{"writes files (redirection or tee)", 15, writesFile},
 }
 

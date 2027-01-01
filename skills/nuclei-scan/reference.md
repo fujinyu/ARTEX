@@ -1,8 +1,10 @@
 # nuclei-scan reference
 
-Cheat-sheet for the `nuclei-scan` skill. nuclei **v3.11.1**, templates baked at
-`/opt/nuclei-templates` (`NUCLEI_TEMPLATES_DIR`). Read [SKILL.md](SKILL.md) first — the hard
-gates there govern everything below.
+Cheat-sheet for the `nuclei-scan` skill. **These flags are for nuclei the binary, which is in
+the panel image only** (v3.11.1, templates baked at `/opt/nuclei-templates` /
+`NUCLEI_TEMPLATES_DIR`); the worker runs `artex-poc`, whose flags and gates are in
+[SKILL.md](SKILL.md). Nothing below is a command to type inside a task worker. Read
+[SKILL.md](SKILL.md) first — the hard gates there govern everything below.
 
 ## A. Flags you actually use
 

@@ -35,6 +35,11 @@ var alwaysAllowDenylist = func() map[string]bool {
 		// ffuf: -input-cmd executes a shell command; sort: --compress-program;
 		// split: --filter; install: --strip-program; wget: --use-askpass)
 		"sqlmap sqlmapapi sqlite nmap ffuf sort split install wget",
+		// artex-poc: what reaches the target is decided by the template corpus, not by
+		// the arguments, so no argv prefix bounds it and part of that corpus writes.
+		// artex-fingerprint is deliberately absent: a probe carries no payload the
+		// operator did not ask for, which is the difference that earns a place here.
+		"artex-poc",
 		// orchestration: run images, playbooks and plans
 		"docker docker-compose podman nerdctl kubectl helm ansible ansible-playbook terraform pulumi vagrant",
 		// destructive

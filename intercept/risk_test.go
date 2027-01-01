@@ -16,6 +16,8 @@ func TestScoreRisk(t *testing.T) {
 		exfil
 		reverse
 		scanner
+		pocRunner
+		pocUnlock
 		writes
 	)
 	bash := func(cmd string) json.RawMessage {

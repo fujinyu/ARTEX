@@ -283,6 +283,31 @@ endpoint and 4 minutes per run; a run that reaches the limit names the ports it
 never probed. Unlike the connect scan, it keeps a host name target in the output,
 so such a result ingests under the name the operator scanned.
 
+Declarative vulnerability templates run through
+[cmd/artex-poc](../cmd/artex-poc), installed as `/usr/local/bin/artex-poc` with
+its corpus at `/opt/pocs`. It resolves every connection through the same task
+proxy, so the proxy's scope, never-list and audit log still decide each one. Its
+reply code decides what a failure means: an active refusal by the target is a
+miss, a policy denial is `inconclusive` and carries the reason the proxy gave,
+never a negative result.
+
+Two things gate what is sent at all. The corpus ships with a classification
+manifest that records, per template, whether it sweeps credentials or changes
+state on the target, and a template with no entry there is never sent. Of the
+classes that do exist, only the read-only probes are on by default:
+credential sweeps need `-allow-brute` and state-changing templates need
+`-allow-exploit`. Both unlock this command only, never the task scope. Templates
+that need a callback (OOB) and UDP requests are skipped with a reason rather than
+silently dropped, because the worker has no route for either; a run that reports
+`skipped` says nothing about whether the vulnerability is present.
+
+`-o <file>` writes nuclei-compatible JSONL for
+`ingest_scan_output(format=nuclei-jsonl)`. A match lands in the graph as an
+unverified scanner lead, the same standing nuclei output has, and promoting it to
+a finding takes the `-evidence <dir>` exchange plus an independent reproduction.
+Work is bounded per run, and a run that reaches the budget exits non-zero and
+says which templates never ran.
+
 In required mode, a finding retest gets its own worker, egress proxy and
 workspace at `tasks/retest-<conversation-id>`. Bash and the confined file tools
 share that workspace. The first retest turn inherits the source task's current

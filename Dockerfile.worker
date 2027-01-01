@@ -36,6 +36,7 @@ COPY sandbox/ ./sandbox/
 COPY internal/managementnet/ ./internal/managementnet/
 COPY internal/proxyguard/ ./internal/proxyguard/
 COPY internal/clihelp/ ./internal/clihelp/
+COPY internal/socksconn/ ./internal/socksconn/
 COPY android/ ./android/
 COPY cmd/artex-exec-wrap/ ./cmd/artex-exec-wrap/
 COPY cmd/artex-nmap/ ./cmd/artex-nmap/
@@ -47,6 +48,13 @@ COPY cmd/artex-adb-relay/ ./cmd/artex-adb-relay/
 COPY cmd/artex-adb-broker/ ./cmd/artex-adb-broker/
 COPY cmd/artex-adb/ ./cmd/artex-adb/
 COPY cmd/artex-android-surface/ ./cmd/artex-android-surface/
+# Declarative PoC template runner (cmd/artex-poc). It reuses the raw HTTP layer, so
+# wire/ and wire's own jepa dependency have to be in the build stage as well; the
+# template corpus is a runtime artifact and is copied separately, below.
+COPY poc/ ./poc/
+COPY cmd/artex-poc/ ./cmd/artex-poc/
+COPY wire/ ./wire/
+COPY jepa/ ./jepa/
 # Fail closed if BuildKit did not supply the target architecture. An empty
 # TARGETARCH would let Go fall back to the build host architecture, which is
 # how an amd64 binary can end up in a linux/arm64 image (#1458). The
@@ -63,7 +71,8 @@ RUN set -eu; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-adb-broker ./cmd/artex-adb-broker; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/adb ./cmd/artex-adb; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-android-surface ./cmd/artex-android-surface; \
-    for bin in /out/artex-exec-wrap /out/artex-nmap /out/artex-fingerprint /out/artex-adb-relay /out/artex-adb-broker /out/adb /out/artex-android-surface; do \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-poc ./cmd/artex-poc; \
+    for bin in /out/artex-exec-wrap /out/artex-nmap /out/artex-fingerprint /out/artex-poc /out/artex-adb-relay /out/artex-adb-broker /out/adb /out/artex-android-surface; do \
       go version -m "$bin" | grep -q "GOARCH=${TARGETARCH}"; \
     done
 
@@ -149,6 +158,14 @@ RUN chmod 0755 /usr/local/bin/nmap
 COPY --from=wrap-build /out/artex-fingerprint /usr/local/bin/artex-fingerprint
 RUN chmod 0755 /usr/local/bin/artex-fingerprint
 
+# Declarative PoC templates over the same task-proxy CONNECT (cmd/artex-poc).
+# Installed under its own name. It sends template-defined payloads, so the default
+# surface is read-only probes: credential-sweeping and state-changing templates stay
+# behind -allow-brute / -allow-exploit, and the task scope is still decided by the
+# proxy per connection, not here.
+COPY --from=wrap-build /out/artex-poc /usr/local/bin/artex-poc
+RUN chmod 0755 /usr/local/bin/artex-poc
+
 # Worker-side ADB relay: SOCKS5 CONNECT through the task egress proxy (cmd/artex-adb-relay).
 COPY --from=wrap-build /out/artex-adb-relay /usr/local/bin/artex-adb-relay
 RUN chmod 0755 /usr/local/bin/artex-adb-relay
@@ -177,6 +194,7 @@ RUN set -eu; \
       /usr/local/bin/artex-exec-wrap \
       /usr/local/bin/nmap \
       /usr/local/bin/artex-fingerprint \
+      /usr/local/bin/artex-poc \
       /usr/local/bin/artex-adb-relay \
       /usr/local/bin/artex-adb-broker \
       /usr/local/bin/adb \
@@ -191,6 +209,12 @@ RUN set -eu; \
 COPY wordlists/ /opt/wordlists/
 RUN chmod -R a+rX /opt/wordlists
 
+# PoC template corpus for artex-poc, with the classification manifest that gates it.
+# The manifest is what makes an unclassified template unsent, so it ships with the
+# templates rather than being regenerated in the image.
+COPY pocs/ /opt/pocs/
+RUN chmod -R a+rX /opt/pocs
+
 # Panel's default skill dir, so ${SKILL_DIR} paths resolve for Bash run here.
 COPY skills/ /app/skills/
 RUN chmod -R a+rX /app/skills
@@ -201,7 +225,8 @@ ENV HOME=/home/exec \
     LANG=C.UTF-8 \
     TERM=xterm \
     WORDLISTS_DIR=/opt/wordlists \
-    FFUF_WORDLISTS_DIR=/opt/wordlists
+    FFUF_WORDLISTS_DIR=/opt/wordlists \
+    POCS_DIR=/opt/pocs
 ARG ARTEX_VERSION=dev
 ARG ARTEX_REVISION=
 LABEL org.opencontainers.image.title="ARTEX worker" \

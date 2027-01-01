@@ -393,6 +393,40 @@ func TestNoProxyMeansNothingSent(t *testing.T) {
 	}
 }
 
+// The worker image ships this tool under its own name, with the corpus that feeds it.
+// Two things are locked here: the binary is not installed as a substitute for another
+// program (unlike artex-nmap, which deliberately shadows nmap), and the default corpus
+// path the command falls back to is the directory the image actually creates. If the
+// image stops copying the templates, the tool is present and useless, which is the
+// ghost-tool failure the nuclei-scan skill already has.
+func TestWorkerImageInstallsPocTool(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "Dockerfile.worker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	df := string(raw)
+	for _, want := range []string{
+		"COPY cmd/artex-poc/ ./cmd/artex-poc/",
+		"-o /out/artex-poc ./cmd/artex-poc",
+		"COPY --from=wrap-build /out/artex-poc /usr/local/bin/artex-poc",
+		"chmod 0755 /usr/local/bin/artex-poc",
+		"COPY pocs/ /opt/pocs/",
+		"POCS_DIR=/opt/pocs",
+	} {
+		if !strings.Contains(df, want) {
+			t.Fatalf("Dockerfile.worker lacks %q", want)
+		}
+	}
+	for _, alias := range []string{"nmap", "nuclei", "httpx"} {
+		if strings.Contains(df, "/out/artex-poc /usr/local/bin/"+alias) {
+			t.Fatalf("artex-poc must not be installed as %s", alias)
+		}
+	}
+	if defaultPocDir != "/opt/pocs" {
+		t.Fatalf("defaultPocDir = %q, want the path the image writes the corpus to", defaultPocDir)
+	}
+}
+
 func TestHelpStatesTheDefaultSurface(t *testing.T) {
 	var out, errOut strings.Builder
 	if code := run(context.Background(), []string{"-h"}, func(string) string { return "" }, &out, &errOut); code != 0 {

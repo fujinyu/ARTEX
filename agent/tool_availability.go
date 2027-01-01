@@ -18,7 +18,7 @@ const toolAvailabilityHeader = "[Runtime tools: checked in this environment, not
 // recognizedTools are the external security tools a worker may reach for. The
 // order is the order the block lists them in, so output stays deterministic.
 var recognizedTools = []string{
-	"nmap", "artex-fingerprint", "nuclei", "httpx", "subfinder", "katana", "bbot",
+	"nmap", "artex-fingerprint", "artex-poc", "nuclei", "httpx", "subfinder", "katana", "bbot",
 	"ffuf", "dalfox", "sqlmap",
 	"hydra", "ncrack", "john", "hashcat", "sshpass", "ssh-audit",
 	"whois", "dig", "arp-scan", "netdiscover", "fping",

@@ -299,18 +299,19 @@ ENV POCS_DIR=/opt/pocs
 
 ## 9. worker 工具挂接面（照抄 artex-fingerprint 全套，一处不漏）
 
-- [ ] `Dockerfile.worker`：源码 `COPY poc/ poc/` + `COPY cmd/artex-poc/ cmd/artex-poc/` + **`COPY wire/ ./wire/` + `COPY jepa/ ./jepa/`**（实测：`Dockerfile.worker` 目前两者都不拷，而 `poc → wire → jepa`，`wire/attack_v2.go:16` 引 `jepa`；`sandbox/dockerfile_copy_test.go` 沿 import 闭包遍历，少一条就红），`go build -o /out/artex-poc`、加入 `go version -m` 架构循环、运行时 `COPY --from=wrap-build /out/artex-poc /usr/local/bin/artex-poc` + `chmod 0755`、加入 ELF-machine 循环。**按自身名字安装，不做任何替身**（区别于 artex-nmap 伪装成 nmap）。
+- [x] `Dockerfile.worker`：源码 `COPY poc/ poc/` + `COPY cmd/artex-poc/ cmd/artex-poc/` + **`COPY wire/ ./wire/` + `COPY jepa/ ./jepa/`**（实测：`Dockerfile.worker` 目前两者都不拷，而 `poc → wire → jepa`，`wire/attack_v2.go:16` 引 `jepa`；`sandbox/dockerfile_copy_test.go` 沿 import 闭包遍历，少一条就红），`go build -o /out/artex-poc`、加入 `go version -m` 架构循环、运行时 `COPY --from=wrap-build /out/artex-poc /usr/local/bin/artex-poc` + `chmod 0755`、加入 ELF-machine 循环。**按自身名字安装，不做任何替身**（区别于 artex-nmap 伪装成 nmap）。
 
-- [ ] `sandbox/dockerfile_copy_test.go`：Dockerfile.worker 的 COPY 根清单加 `cmd/artex-poc`、`poc`、`pocs`。
-- [ ] `sandbox/dockerfile_arch_test.go`：worker 二进制清单加 `/usr/local/bin/artex-poc`。
-- [ ] `cmd/artex-poc/main_test.go`：`TestWorkerImageInstallsPocTool` 锁构建行与安装行，并断言没有被装成别的名字。
-- [ ] `cmd/artex-poc/main.go`：`-poc` > `POCS_DIR` > `/opt/pocs` 三级解析，缺语料时报错给出两条出路（§9.2）。
-- [ ] `agent/tool_availability.go` 的 `recognizedTools` 加 `artex-poc`。
-- [ ] `intercept/risk.go` 新信号 + `intercept/poc_risk_seed_test.go`（§7.4）。
-- [ ] `intercept/alwaysallow_denylist.go`（§7.4）。
-- [ ] `docs/SANDBOX.md`：新工具段落，写清默认只跑 `probe`、危险类需显式开关、udp/oob 会跳过、输出走 `ingest_scan_output`。
+- [x] `sandbox/dockerfile_copy_test.go`：Dockerfile.worker 的 COPY 根清单加 `cmd/artex-poc`、`poc`。**实现修订**：`pocs` 不进根清单——该测试的 `moduleImports` 辅助对无 `.go` 文件的目录直接 `t.Fatalf`，而语料目录正是纯 YAML；`COPY pocs/ /opt/pocs/` 的断言改放在 `cmd/artex-poc/main_test.go` 的 `TestWorkerImageInstallsPocTool` 里。
+- [x] `sandbox/dockerfile_arch_test.go`：worker 二进制清单加 `/usr/local/bin/artex-poc`。
+- [x] `cmd/artex-poc/main_test.go`：`TestWorkerImageInstallsPocTool` 锁构建行与安装行，并断言没有被装成别的名字。
+- [x] `cmd/artex-poc/main.go`：`-poc` > `POCS_DIR` > `/opt/pocs` 三级解析，缺语料时报错给出两条出路（§9.2）。
+- [x] `agent/tool_availability.go` 的 `recognizedTools` 加 `artex-poc`。
+- [x] `intercept/risk.go` 新信号 + `intercept/poc_risk_seed_test.go`（§7.4）。
+- [x] `intercept/alwaysallow_denylist.go`（§7.4）。
+- [x] `docs/SANDBOX.md`：新工具段落，写清默认只跑 `probe`、危险类需显式开关、udp/oob 会跳过、输出走 `ingest_scan_output`。
+- [x] `skills/nuclei-scan/SKILL.md`：按 §9.1 改写为 `artex-poc` 的用法，幽灵工具缺陷已修（frontmatter description 同步缩到 500 字节预算内）。
 - [x] `internal/clihelp`：**无需改动**（已核实）。该包只导出 `Locale()` 与 `T(en, indo)` 两个文案原语，`artex-nmap` 也不在其中登记；它是面板 flag 的本地化助手，不是工具登记表。
-- [ ] 语料不进面板 `Dockerfile`，面板二进制不携带 8 MB。
+- [x] 语料不进面板 `Dockerfile`，面板二进制不携带 8 MB。（已核实：`pocs` 只在 `Dockerfile.worker` 出现，`poc/` 与 `cmd/artex-poc/` 无 `go:embed`。）
 
 ### 9.1 用法说明走哪条路（实测出一个既有缺陷）
 
