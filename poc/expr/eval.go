@@ -3,6 +3,7 @@ package expr
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -544,11 +545,16 @@ func ToInt(v any) (int64, error) {
 	case float64:
 		return int64(x), nil
 	case string:
-		var out int64
-		if _, err := fmt.Sscanf(strings.TrimSpace(x), "%d", &out); err != nil {
+		// strconv rather than Sscanf("%d"): Sscanf stops at the first non-digit and
+		// reports success, so a version string like "Apache/2.4.49" came back as 2.
+		// An expression comparing that number then matched on a value the target
+		// never stated. Refusing to parse is the safe direction: the rule does not
+		// match instead of matching on a prefix nobody asked for.
+		n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+		if err != nil {
 			return 0, fmt.Errorf("cannot convert %q to an integer", x)
 		}
-		return out, nil
+		return n, nil
 	case bool:
 		if x {
 			return 1, nil

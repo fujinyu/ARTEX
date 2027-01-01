@@ -66,7 +66,7 @@ func init() {
 		"format":      noopUnsupported("format"),
 		"join":        strJoin,
 		"indexOf":     strIndex,
-		"lastIndexOf": strIndex,
+		"lastIndexOf": strLastIndex,
 
 		// ---------- byte strings ----------
 		"bcontains":   func(a []any) (any, error) { return bytesContains(a, false) },
@@ -404,6 +404,25 @@ func strIndex(args []any) (any, error) {
 		return nil, err
 	}
 	return int64(strings.Index(s, sub)), nil
+}
+
+// strLastIndex is the tail-searching sibling of strIndex. It used to be registered
+// as strIndex itself, so a template asking for the last occurrence got the first
+// one back and never failed: only the offset was wrong. Templates in the corpus do
+// not call it today, which is why the alias survived the port unnoticed.
+func strLastIndex(args []any) (any, error) {
+	if len(args) < 2 {
+		return nil, fmt.Errorf("lastIndexOf requires 2 arguments")
+	}
+	s, err := argString(args, 0)
+	if err != nil {
+		return nil, err
+	}
+	sub, err := argString(args, 1)
+	if err != nil {
+		return nil, err
+	}
+	return int64(strings.LastIndex(s, sub)), nil
 }
 
 func valueLength(args []any) (any, error) {

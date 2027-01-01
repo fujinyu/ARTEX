@@ -186,8 +186,15 @@ func shiroKey(args []any) (any, error) {
 	switch mode {
 	case "gcm":
 		return aesGCMEncrypt([]any{key, shiroProbePlain})
-	default:
+	case "cbc":
 		return aesCBCEncrypt([]any{key, shiroProbePlain})
+	default:
+		// The mode decides which cipher protects the cookie, so a value this switch
+		// does not know cannot be rounded to cbc: the server would reject a
+		// correctly-keyed but wrongly-ciphered cookie and the template would report
+		// "default key not in use". That is a false negative nobody would trace back
+		// here.
+		return nil, fmt.Errorf("shiroKey: unknown mode %q (want \"cbc\" or \"gcm\")", mode)
 	}
 }
 
@@ -230,7 +237,9 @@ func decodeB64Key(raw []byte) ([]byte, error) {
 // like the real key -- and it does not even report an error, it just makes every key fail the check,
 // the hardest class of bug to track down.
 //
-// Only when the base64-decoded length is not 16/24/32 does it fall back to raw.
+// Only when the base64-decoded length is not 16/24/32 does it fall back to raw. A raw
+// key of an illegal length is passed through unchanged rather than repaired here, so
+// aes.NewCipher reports it; inventing a length would only hide which key was wrong.
 func normalizeAESKey(key []byte) []byte {
 	trimmed := bytes.TrimSpace(key)
 	if b, err := base64.StdEncoding.DecodeString(string(trimmed)); err == nil {
@@ -238,10 +247,6 @@ func normalizeAESKey(key []byte) []byte {
 		case 16, 24, 32:
 			return b
 		}
-	}
-	switch len(key) {
-	case 16, 24, 32:
-		return key
 	}
 	return key
 }

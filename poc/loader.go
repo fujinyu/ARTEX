@@ -401,7 +401,7 @@ func convert(rp *rawPoc, file string) (*Poc, error) {
 	}
 	p.Rules = rules
 
-	exts, err := parseExtractorsNode(rp.Extractors, false)
+	exts, err := parseExtractorsNode(rp.Extractors)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse extractors: %w", err)
 	}
@@ -597,7 +597,7 @@ func convertRule(key string, rr *rawRule) (Rule, error) {
 	}
 	r.Output = out
 
-	exts, err := parseExtractorsNode(rr.Extractors, false)
+	exts, err := parseExtractorsNode(rr.Extractors)
 	if err != nil {
 		return r, fmt.Errorf("extractors: %w", err)
 	}
@@ -714,7 +714,7 @@ func parseBrute(n yaml.Node) (Brute, error) {
 
 // parseExtractorsNode parses extractors: a sequence, a single mapping, or the
 // legacy name->expr mapping.
-func parseExtractorsNode(n yaml.Node, legacyOnly bool) ([]Extractor, error) {
+func parseExtractorsNode(n yaml.Node) ([]Extractor, error) {
 	if isZeroNode(n) {
 		return nil, nil
 	}

@@ -142,13 +142,7 @@ func convertNuclei(data []byte, file string) (*Poc, error) {
 	// Each nuclei request becomes one Rule; the top-level expression ORs them.
 	var ruleNames []string
 	for i, nr := range reqs {
-		rule, err := convertNucleiRequest(nr, i)
-		if err != nil {
-			// A single failed conversion must not invalidate the other rules:
-			// multi-request nuclei templates are common and one unsupported request
-			// should not discard the whole template.
-			return nil, err
-		}
+		rule := convertNucleiRequest(nr, i)
 		if rule == nil {
 			continue
 		}
@@ -171,13 +165,15 @@ func convertNuclei(data []byte, file string) (*Poc, error) {
 	return p, nil
 }
 
-// convertNucleiRequest converts a single nuclei request into a Rule.
-func convertNucleiRequest(nr nucleiRequest, idx int) (*Rule, error) {
+// convertNucleiRequest converts a single nuclei request into a Rule. It returns nil
+// for a request this layer cannot express, which is a skip rather than a failure: a
+// template with one unsupported request keeps its other rules.
+func convertNucleiRequest(nr nucleiRequest, idx int) *Rule {
 	// req-condition templates need a joint verdict over several responses. This
 	// layer is a single-request model and cannot express that, so skip outright
 	// rather than emit a rule that is permanently false.
 	if nr.ReqCondition {
-		return nil, nil
+		return nil
 	}
 
 	method := strings.ToUpper(strings.TrimSpace(nr.Method))
@@ -193,13 +189,13 @@ func convertNucleiRequest(nr nucleiRequest, idx int) (*Rule, error) {
 	} else if len(nr.Path) > 0 {
 		path = normalizeNucleiPlaceholders(nr.Path[0])
 	} else {
-		return nil, nil
+		return nil
 	}
 
 	// matchers -> expression
 	expr, ok := nucleiMatchersExpr(nr)
 	if !ok || strings.TrimSpace(expr) == "" {
-		return nil, nil // the verdict cannot be expressed: skip, rather than emit an empty rule (an empty rule means "any successful request matches")
+		return nil // the verdict cannot be expressed: skip, rather than emit an empty rule (an empty rule means "any successful request matches")
 	}
 
 	rule := &Rule{
@@ -225,7 +221,7 @@ func convertNucleiRequest(nr nucleiRequest, idx int) (*Rule, error) {
 			}
 		}
 	}
-	return rule, nil
+	return rule
 }
 
 // nucleiMatchersExpr turns the matcher list into an expression of this package.
@@ -307,7 +303,6 @@ func nucleiMatcherExpr(m nucleiMatcher) (string, bool) {
 
 	case "word":
 		obj, _ := partExpr(m.Part)
-		nucleiWordCaseInsensitive(m)
 		var ors []string
 		for _, w := range m.Words {
 			w = normalizeNucleiPlaceholders(w)
@@ -318,11 +313,12 @@ func nucleiMatcherExpr(m nucleiMatcher) (string, bool) {
 				ors = append(ors, fmt.Sprintf("string(response.status) == %q", w))
 				continue
 			}
-			if wordIsCaseInsensitive(m) {
-				ors = append(ors, fmt.Sprintf("%s.ibcontains(b%s)", obj, goQuote(w)))
-			} else {
-				ors = append(ors, fmt.Sprintf("%s.bcontains(b%s)", obj, goQuote(w)))
-			}
+			// Case-sensitive on purpose. nuclei has no explicit per-word option, and
+			// while some versions carry `-nocase` in words or declare it in metadata,
+			// rewriting a word to a case-insensitive match would silently widen
+			// checks upstream wrote as exact. A missed match is recoverable; a
+			// spuriously matched one reads as a finding.
+			ors = append(ors, fmt.Sprintf("%s.bcontains(b%s)", obj, goQuote(w)))
 		}
 		if len(ors) == 0 {
 			return "", false
@@ -561,19 +557,6 @@ func goQuote(s string) string {
 func unescapeNucleiString(s string) string {
 	return strings.NewReplacer(`\'`, `'`, `\"`, `"`, `\\`, `\`).Replace(s)
 }
-
-// wordIsCaseInsensitive nuclei has no explicit case-insensitive option, and while
-// some versions carry `-nocase` in words, or declare it in metadata, the most
-// conservative choice here is the default: treat everything as case-sensitive.
-func wordIsCaseInsensitive(m nucleiMatcher) bool {
-	_ = nucleiWordCaseInsensitive
-	return false
-}
-
-// nucleiWordCaseInsensitive is a placeholder: some nuclei templates lowercase
-// their words. Nothing is rewritten today; the function is kept so the "why not"
-// is written down in the code.
-func nucleiWordCaseInsensitive(m nucleiMatcher) {}
 
 // baseName / extName are small helpers (avoid re-importing path/filepath in
 // several places)

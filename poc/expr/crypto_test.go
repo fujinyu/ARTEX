@@ -102,6 +102,29 @@ func TestPKCS7Strict(t *testing.T) {
 	}
 }
 
+// The mode argument decides which cipher protects the cookie. Anything the switch did
+// not recognize fell through to CBC, so a misspelled "gcm" produced a correctly keyed
+// but wrongly ciphered cookie; the server rejects it, and the template reports that the
+// default key is not in use. That is a false negative no one traces back here.
+func TestShiroKeyRejectsUnknownMode(t *testing.T) {
+	const key = "kPH+bIxk5D2deZiIxcaaaA=="
+	for _, mode := range []string{"GCM", "gcm ", "cbcc", "ctr", "ecb"} {
+		src := `shiroKey("` + key + `", "` + mode + `")`
+		if _, err := Eval(src, nil); err == nil {
+			t.Errorf("%s was accepted; an unknown mode must not read as CBC", src)
+		}
+	}
+	for _, src := range []string{
+		`shiroKey("` + key + `")`,
+		`shiroKey("` + key + `", "cbc")`,
+		`shiroKey("` + key + `", "gcm")`,
+	} {
+		if _, err := Eval(src, nil); err != nil {
+			t.Errorf("Eval(%s): %v", src, err)
+		}
+	}
+}
+
 func min(a, b int) int {
 	if a < b {
 		return a

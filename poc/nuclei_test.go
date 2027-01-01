@@ -177,3 +177,69 @@ func TestSplitBoolExprRespectsString(t *testing.T) {
 		t.Fatalf("the && inside the string literal was split away: %q", parts[0])
 	}
 }
+
+// Multi-request nuclei templates are common. A request this layer cannot express must be
+// dropped on its own, leaving the rest of the template convertible. The converter used to
+// carry an error branch whose comment described exactly this policy while doing the
+// opposite (returning the error and discarding the whole template); the branch was also
+// unreachable, because the per-request converter only ever returned nil.
+func TestConvertNucleiDropsUnsupportedRequestNotTemplate(t *testing.T) {
+	src := `id: mixed-requests
+info:
+  name: mixed
+  severity: info
+requests:
+  - method: GET
+    path:
+      - /no-matcher-here
+  - method: GET
+    path:
+      - /supported
+    matchers:
+      - type: word
+        words:
+          - "pong"
+`
+	p, err := convertNuclei([]byte(src), "mixed-requests.yaml")
+	if err != nil {
+		t.Fatalf("one unsupported request must not invalidate the template: %v", err)
+	}
+	if len(p.Rules) != 1 {
+		t.Fatalf("rules = %d, want only the supported request", len(p.Rules))
+	}
+	if !strings.Contains(p.Expression, "n01()") {
+		t.Fatalf("expression = %q, want it to reference the second request", p.Expression)
+	}
+}
+
+// Word matchers are case-sensitive on purpose. Widening them to a case-insensitive
+// contains would make exact checks upstream wrote fire on text the author excluded, and
+// in this engine a spurious match is what reaches a finding.
+func TestConvertNucleiWordMatcherIsCaseSensitive(t *testing.T) {
+	src := `id: word-case
+info:
+  name: word case
+  severity: info
+http:
+  - method: GET
+    path:
+      - /x
+    matchers:
+      - type: word
+        words:
+          - "Pong"
+`
+	p, err := convertNuclei([]byte(src), "word-case.yaml")
+	if err != nil {
+		t.Fatalf("convertNuclei: %v", err)
+	}
+	if len(p.Rules) != 1 {
+		t.Fatalf("rules = %d, want 1", len(p.Rules))
+	}
+	if strings.Contains(p.Rules[0].Expression, "ibcontains") {
+		t.Fatalf("expression = %q, want the case-sensitive bcontains", p.Rules[0].Expression)
+	}
+	if !strings.Contains(p.Rules[0].Expression, "bcontains") {
+		t.Fatalf("expression = %q, want a contains match on the word", p.Rules[0].Expression)
+	}
+}

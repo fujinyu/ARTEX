@@ -208,3 +208,52 @@ func TestSubmatchPatternReceiver(t *testing.T) {
 		t.Fatalf("bsubmatch result = %#v", m)
 	}
 }
+
+// Two primitives quietly produced a wrong value instead of an error. In a verdict
+// engine that is the worst failure class there is: an expression satisfied by a
+// half-read number is indistinguishable, from the outside, from a real match.
+func TestSilentWrongValuePrimitivesNowFail(t *testing.T) {
+	// lastIndexOf was registered to strIndex, so it returned the first occurrence.
+	for _, c := range []struct {
+		src  string
+		want int64
+	}{
+		{`lastIndexOf("abcabc", "b")`, 4},
+		{`lastIndexOf("abcabc", "z")`, -1},
+		{`indexOf("abcabc", "b")`, 1},
+	} {
+		got, err := Eval(c.src, nil)
+		if err != nil {
+			t.Fatalf("Eval(%q): %v", c.src, err)
+		}
+		if got != c.want {
+			t.Errorf("Eval(%q) = %v, want %d", c.src, got, c.want)
+		}
+	}
+
+	// int() read a leading run of digits and called it a number, so a version banner
+	// became 2 and any comparison against it was fiction.
+	for _, src := range []string{
+		`int("Apache/2.4.49")`,
+		`int("1.2.3")`,
+		`int("12abc")`,
+	} {
+		if _, err := Eval(src, nil); err == nil {
+			t.Errorf("%s should fail rather than return the leading digits", src)
+		}
+	}
+
+	// The paths that were already correct stay correct. trim's second argument is a
+	// cutset, and argString renders a scalar to text rather than rejecting it, so a
+	// numeric cutset means "trim these digit characters" — not an error.
+	for _, src := range []string{
+		`trim("xxayy", "xy") == "a"`,
+		`trim("  s  ") == "s"`,
+		`trim("1a1", 1) == "a"`,
+		`int("42") == 42`,
+		`int(" -7 ") == -7`,
+		`int("0") == 0`,
+	} {
+		mustBool(t, src, nil, true)
+	}
+}
