@@ -181,7 +181,7 @@ func getenvFor(proxyAddr, pocsDir string) func(string) string {
 // produces no connection at all. The proxy is not asked, so it cannot be talked into
 // carrying anything.
 func TestGatedClassesNeverReachTheProxy(t *testing.T) {
-	cases := map[string]string{"write": "class-write", "brute": "class-brute"}
+	cases := map[string]string{"write": "class-write", "brute": "brute-unimplemented"}
 	for class, reason := range cases {
 		t.Run(class, func(t *testing.T) {
 			dir := writeCorpus(t, map[string]string{class: class})
@@ -206,6 +206,29 @@ func TestGatedClassesNeverReachTheProxy(t *testing.T) {
 	}
 }
 
+// Credential sweeps have no unlock, and the surface must not imply otherwise. The
+// old flag is rejected rather than ignored, so a remembered invocation fails loudly
+// instead of quietly doing something else, and the one danger switch that does exist
+// cannot be read as opening both classes.
+func TestBruteClassHasNoUnlock(t *testing.T) {
+	if _, err := parseArgs([]string{"-poc=pocs", "-allow-brute", "http://target.invalid"}); err == nil {
+		t.Fatal("-allow-brute was accepted; the flag must be gone, not ignored")
+	}
+	dir := writeCorpus(t, map[string]string{"brute": "brute"})
+	fp := startFakeProxy(t, 0x02)
+	var out, errOut strings.Builder
+	if code := run(context.Background(), []string{"-poc", dir, "-allow-exploit", "http://target.invalid:8080"},
+		getenvFor(fp.addr(), ""), &out, &errOut); code != 0 {
+		t.Fatalf("exit = %d (%s)", code, errOut.String())
+	}
+	if fp.count() != 0 {
+		t.Fatalf("proxy was asked for %v, want a sweep never sent", fp.seen())
+	}
+	if !strings.Contains(errOut.String(), "brute-unimplemented 1") {
+		t.Fatalf("summary = %q, want the skip attributed to brute-unimplemented", errOut.String())
+	}
+}
+
 // TestUnlockFlagReachesTheProxy shows the gate is the only thing holding the previous
 // test shut: with the flag given, the same corpus does ask the proxy. The proxy still
 // answers, so the scope decision has not moved into this command.
@@ -214,7 +237,6 @@ func TestUnlockFlagReachesTheProxy(t *testing.T) {
 		class, flag string
 	}{
 		{"write", "-allow-exploit"},
-		{"brute", "-allow-brute"},
 	}
 	for _, c := range cases {
 		t.Run(c.class, func(t *testing.T) {
@@ -347,11 +369,11 @@ func TestParseArgsShapes(t *testing.T) {
 	if _, err := parseArgs([]string{"-o"}); err == nil {
 		t.Fatal("a flag with no value was accepted")
 	}
-	o, err := parseArgs([]string{"-poc=pocs", "-o=hits.jsonl", "-evidence=ev", "-allow-brute", "-allow-exploit", "-v", "https://target.invalid", "svc.invalid:6379"})
+	o, err := parseArgs([]string{"-poc=pocs", "-o=hits.jsonl", "-evidence=ev", "-allow-exploit", "-v", "https://target.invalid", "svc.invalid:6379"})
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if o.corpusFlag != "pocs" || o.outPath != "hits.jsonl" || o.evidDir != "ev" || !o.allowBrute || !o.allowWrite || !o.verbose {
+	if o.corpusFlag != "pocs" || o.outPath != "hits.jsonl" || o.evidDir != "ev" || !o.allowWrite || !o.verbose {
 		t.Fatalf("options = %+v", o)
 	}
 	if len(o.targets) != 2 || o.targets[0].Scheme != "https" || o.targets[0].Port != 443 || o.targets[1].Port != 6379 {
@@ -432,7 +454,7 @@ func TestHelpStatesTheDefaultSurface(t *testing.T) {
 	if code := run(context.Background(), []string{"-h"}, func(string) string { return "" }, &out, &errOut); code != 0 {
 		t.Fatalf("exit = %d", code)
 	}
-	for _, want := range []string{"-allow-brute", "-allow-exploit", "read-only", strconv.Itoa(poc.MaxTemplates), ingestHint} {
+	for _, want := range []string{"-allow-exploit", "read-only", "brute-unimplemented", strconv.Itoa(poc.MaxTemplates), ingestHint} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("help omits %q:\n%s", want, out.String())
 		}

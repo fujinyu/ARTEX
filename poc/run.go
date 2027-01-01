@@ -71,12 +71,12 @@ const (
 // Skip reason codes. These appear in tool output, so they are part of what a reader
 // sees when a template did not run.
 const (
-	ReasonBruteClass   = "class-brute"
-	ReasonWriteClass   = "class-write"
-	ReasonOOBRequired  = "oob-required"
-	ReasonNoUDPEgress  = "no-udp-egress"
-	ReasonBudget       = "budget"
-	ReasonUnclassified = "unclassified"
+	ReasonBruteUnimplemented = "brute-unimplemented"
+	ReasonWriteClass         = "class-write"
+	ReasonOOBRequired        = "oob-required"
+	ReasonNoUDPEgress        = "no-udp-egress"
+	ReasonBudget             = "budget"
+	ReasonUnclassified       = "unclassified"
 )
 
 // Target is one web or service endpoint a template is evaluated against.
@@ -211,9 +211,9 @@ type Options struct {
 	// Manifest supplies each template's class. A nil Manifest fails closed: only
 	// templates with an entry may run.
 	Manifest *Manifest
-	// AllowBrute unlocks credential sweeps. Off by default.
-	AllowBrute bool
-	// AllowWrite unlocks side-effecting templates. Off by default.
+	// AllowWrite unlocks side-effecting templates. Off by default. Credential
+	// sweeps have no unlock: this executor does not iterate candidates, so a
+	// brute-class template can only ever produce a false negative. See gate.
 	AllowWrite bool
 	// CorpusRoot is the directory templates were loaded from, used to name manifest
 	// entries.
@@ -251,9 +251,14 @@ func (o *Options) gate(p *Poc) (Class, string) {
 	}
 	switch entry.Class {
 	case ClassBrute:
-		if !o.AllowBrute {
-			return entry.Class, ReasonBruteClass
-		}
+		// Refused with no override, unlike the write class. The reason is not that a
+		// sweep is too dangerous to allow; it is that this executor never runs one.
+		// The Brute block is parsed and classified, but nothing reads it, so an
+		// unlocked brute template sends its base request once, does not iterate the
+		// candidates, and reports no-hit. The target still absorbs the login attempt,
+		// and the reader gets a clean result for a check that was never performed.
+		// That trade only stops being a false negative when the sweep engine lands.
+		return entry.Class, ReasonBruteUnimplemented
 	case ClassWrite:
 		if !o.AllowWrite {
 			return entry.Class, ReasonWriteClass

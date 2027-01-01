@@ -81,14 +81,15 @@ func TestGateSkipsBeforeSending(t *testing.T) {
 		name        string
 		class       Class
 		needsOOB    bool
-		allowBrute  bool
 		allowWrite  bool
 		wantVerdict Verdict
 		wantReason  string
 	}{
 		{name: "probe runs", class: ClassProbe, wantVerdict: VerdictNoHit},
-		{name: "brute locked", class: ClassBrute, wantVerdict: VerdictSkipped, wantReason: ReasonBruteClass},
-		{name: "brute unlocked", class: ClassBrute, allowBrute: true, wantVerdict: VerdictNoHit},
+		{name: "brute never runs", class: ClassBrute, wantVerdict: VerdictSkipped, wantReason: ReasonBruteUnimplemented},
+		// Unlocking the write class must not be read as unlocking everything gated.
+		// There is no combination of options that puts a sweep on the wire.
+		{name: "brute stays locked with write unlocked", class: ClassBrute, allowWrite: true, wantVerdict: VerdictSkipped, wantReason: ReasonBruteUnimplemented},
 		{name: "write locked", class: ClassWrite, wantVerdict: VerdictSkipped, wantReason: ReasonWriteClass},
 		{name: "write unlocked", class: ClassWrite, allowWrite: true, wantVerdict: VerdictNoHit},
 		// An oob-classed template is skipped for its own reason, not as an unclassified
@@ -97,7 +98,7 @@ func TestGateSkipsBeforeSending(t *testing.T) {
 		// Six templates are classed write or brute by precedence yet still need a
 		// callback. Unlocking their class must not put them on the wire.
 		{name: "write needing oob stays locked", class: ClassWrite, needsOOB: true, allowWrite: true, wantVerdict: VerdictSkipped, wantReason: ReasonOOBRequired},
-		{name: "brute needing oob stays locked", class: ClassBrute, needsOOB: true, allowBrute: true, wantVerdict: VerdictSkipped, wantReason: ReasonOOBRequired},
+		{name: "brute needing oob stays locked", class: ClassBrute, needsOOB: true, wantVerdict: VerdictSkipped, wantReason: ReasonOOBRequired},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -107,7 +108,6 @@ func TestGateSkipsBeforeSending(t *testing.T) {
 				Send:       stub.fn,
 				Dial:       okDial,
 				Manifest:   manifestOf(t, map[string]Class{p.File: c.class}),
-				AllowBrute: c.allowBrute,
 				AllowWrite: c.allowWrite,
 			}
 			if c.needsOOB {
@@ -461,7 +461,7 @@ func TestVerdictStringsDistinct(t *testing.T) {
 	if len(seen) != 4 {
 		t.Fatalf("verdict count = %d, want 4", len(seen))
 	}
-	for _, code := range []string{ReasonBruteClass, ReasonWriteClass, ReasonOOBRequired, ReasonNoUDPEgress, ReasonBudget, ReasonUnclassified} {
+	for _, code := range []string{ReasonBruteUnimplemented, ReasonWriteClass, ReasonOOBRequired, ReasonNoUDPEgress, ReasonBudget, ReasonUnclassified} {
 		if code == "" {
 			t.Fatal("empty reason code")
 		}

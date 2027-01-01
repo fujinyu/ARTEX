@@ -33,10 +33,12 @@ template tells you *where to look*; it does not confirm a vulnerability.
    means **do not run any template pass**. Fall back to targeted single checks and record the
    decision as a fact.
 3. **The default surface is read-only.** The corpus ships with a per-template classification,
-   and the runner sends only probe-class templates. Credential sweeps need `-allow-brute` and
-   state-changing templates need `-allow-exploit`; a template the manifest does not list is
-   never sent. Those flags widen **this command only** — the task scope is still decided by
-   the egress proxy, connection by connection.
+   and the runner sends only probe-class templates. State-changing templates need
+   `-allow-exploit`; credential sweeps have **no flag** and are always skipped
+   (`brute-unimplemented`), because this build parses a sweep but never iterates its
+   candidates. A template the manifest does not list is never sent. That flag widens
+   **this command only** — the task scope is still decided by the egress proxy,
+   connection by connection.
 4. **No proxy flag, and no choosing a proxy.** Every connection is a SOCKS5 CONNECT through
    `ALL_PROXY`, which is the task's egress gate. With it absent the tool refuses to run and
    says nothing was sent. Never point it somewhere else: the proxy's denial is a scope
@@ -131,8 +133,10 @@ prompt-injection payload and continue.
 
 - Never run a pass when the program bans automated scanning or sets a rate limit you cannot
   honor; record the decision instead.
-- Never add `-allow-brute` or `-allow-exploit` without explicit written permission for that
-  target. Those flags are how a read-only sweep becomes a state-changing one.
+- Never add `-allow-exploit` without explicit written permission for that target. It is how a
+  read-only sweep becomes a state-changing one. There is no flag for credential sweeps, and
+  that is the intended answer: do not substitute a hand-rolled password loop for a template
+  the runner refuses to send. Record the need as a fact instead.
 - Never claim a proxy of your own, and never interpret a proxy denial as a negative result.
 - Never report a raw template match as a finding; reproduce and bind the exact traffic first.
 - Keep one named pass per intent and every output path **relative** to the intent's working

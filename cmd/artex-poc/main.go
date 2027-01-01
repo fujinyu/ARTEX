@@ -18,10 +18,11 @@
 // Two things gate what actually gets sent. The corpus ships with a classification
 // manifest recording, per template, whether it sweeps credentials or changes state
 // on the target; a template with no entry is never sent. And of the classes that
-// exist, only the read-only ones are on by default: credential sweeps need
-// -allow-brute and state-changing templates need -allow-exploit. Both unlock this
-// command only. Neither has any effect on the task scope, which the proxy still
-// enforces per connection.
+// exist, only the read-only ones are on by default: state-changing templates need
+// -allow-exploit, which unlocks this command only. It has no effect on the task
+// scope, which the proxy still enforces per connection. Credential sweeps have no
+// flag to ask for, because this executor cannot perform one: see ClassBrute in
+// poc.Run.
 //
 // A match is a lead, not a finding. The hit file is ingested as an unverified
 // scanner result, exactly like nuclei's own output, and promoting it takes the
@@ -56,9 +57,9 @@ const (
 	manifestName = "CLASSES.json"
 )
 
-const supportedHelp = "Supported: -poc <dir|file>, -o <hits.jsonl>, -evidence <dir>, -allow-brute, -allow-exploit, -v, and targets as URL or host:port."
+const supportedHelp = "Supported: -poc <dir|file>, -o <hits.jsonl>, -evidence <dir>, -allow-exploit, -v, and targets as URL or host:port."
 
-const dangerNote = "Default surface is read-only probes. Credential sweeps need -allow-brute and state-changing templates need -allow-exploit; both unlock this command only, never the task scope."
+const dangerNote = "Default surface is read-only probes. State-changing templates need -allow-exploit, which unlocks this command only, never the task scope. Credential-sweep templates are always skipped (brute-unimplemented): this build cannot iterate candidates, so running one would cost the target a login attempt and report a clean result for a check that never happened."
 
 const leadNote = "A match is an unverified scanner lead. Ingest with ingest_scan_output format=nuclei-jsonl and reproduce from the evidence directory before treating it as a finding."
 
@@ -68,7 +69,6 @@ type options struct {
 	corpusFlag string
 	outPath    string
 	evidDir    string
-	allowBrute bool
 	allowWrite bool
 	verbose    bool
 	targets    []poc.Target
@@ -130,7 +130,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		Send:       poc.DefaultSend,
 		Dial:       scopeDialer(dialer),
 		Manifest:   manifest,
-		AllowBrute: opts.allowBrute,
 		AllowWrite: opts.allowWrite,
 		CorpusRoot: root,
 		RunID:      runID,
@@ -218,8 +217,6 @@ func parseArgs(args []string) (*options, error) {
 			o.evidDir = v
 		case strings.HasPrefix(a, "-evidence="):
 			o.evidDir = strings.TrimPrefix(a, "-evidence=")
-		case a == "-allow-brute":
-			o.allowBrute = true
 		case a == "-allow-exploit":
 			o.allowWrite = true
 		case a == "-v" || a == "-vv":

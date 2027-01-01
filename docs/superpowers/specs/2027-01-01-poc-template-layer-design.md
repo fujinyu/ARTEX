@@ -185,7 +185,7 @@ ingest_scan_output(format="nuclei-jsonl", path="poc-hits.jsonl")
 
 ### 6.3 未命中与跳过
 
-stdout 上给人类可读汇总：命中 N、未命中 M、不确定 I、跳过 K。跳过必须显式可见，不得静默消失——否则 agent 会把"没跑"读成"没漏洞"。两类分开带原因码分桶：跳过侧 `class-brute`、`class-write`、`unclassified`、`oob-required`、`no-udp-egress`、`budget`；不确定侧带上 **egress 的原因码**（`proxy-denied`、`net-unreach`、`host-unreach`、`proxy-timeout`、`budget` 等，来自 `internal/socksconn` 对 SOCKS5 应答码与故障的分类），这样运维能区分"这个靶标被出口策略挡了"和"探测超时了"。`conn-refused`（应答 0x05）是唯一不进取向不确定桶的应答码：那是目标自己的拒绝，记为未命中。**实现补充**：`no-udp-egress` 落在跳过桶而不是不确定桶——UDP 在选路前就被类闸门拦下，从未对目标发出任何东西；发送层那个 `ErrUnsupportedTransport` 因此只对未覆盖的 transport 生效，不复用这个码，因为那会是报告一个错误本身没有携带的事实。
+stdout 上给人类可读汇总：命中 N、未命中 M、不确定 I、跳过 K。跳过必须显式可见，不得静默消失——否则 agent 会把"没跑"读成"没漏洞"。两类分开带原因码分桶：跳过侧 `brute-unimplemented`（原 `class-brute`，2027-01-01 随开关取消一并改名，见 §7.3）、`class-write`、`unclassified`、`oob-required`、`no-udp-egress`、`budget`；不确定侧带上 **egress 的原因码**（`proxy-denied`、`net-unreach`、`host-unreach`、`proxy-timeout`、`budget` 等，来自 `internal/socksconn` 对 SOCKS5 应答码与故障的分类），这样运维能区分"这个靶标被出口策略挡了"和"探测超时了"。`conn-refused`（应答 0x05）是唯一不进取向不确定桶的应答码：那是目标自己的拒绝，记为未命中。**实现补充**：`no-udp-egress` 落在跳过桶而不是不确定桶——UDP 在选路前就被类闸门拦下，从未对目标发出任何东西；发送层那个 `ErrUnsupportedTransport` 因此只对未覆盖的 transport 生效，不复用这个码，因为那会是报告一个错误本身没有携带的事实。
 
 ---
 
@@ -244,10 +244,13 @@ OOB 判定原打算按 interactsh 变量名扫，实测否掉了：全语料只�
 | 开关 | 放开 | 默认 |
 |---|---|---|
 | 无 | `probe` | 这是默认面 |
-| `-allow-brute` | `brute` | 关 |
 | `-allow-exploit` | `write` | 关 |
 
-两个开关只放宽**本地闸门**，不放宽任务 egress；目标授权仍由 SOCKS5 CONNECT 的回复码裁决。`oob` 类这轮**没有开关**——没有可用后端就不提供"看起来能开"的旗子（§2 简洁优先）；命中该类的模板记 `skipped: "oob-required"`。
+唯一的开关只放宽**本地闸门**，不放宽任务 egress；目标授权仍由 SOCKS5 CONNECT 的回复码裁决。`oob` 类这轮**没有开关**——没有可用后端就不提供"看起来能开"的旗子（§2 简洁优先）；命中该类的模板记 `skipped: "oob-required"`。
+
+**（2027-01-01 修订）`brute` 类取消开关**，理由与 `oob` 同一条：执行器没有兑现它的能力。`Brute` 块被解析也被分类，但 `run.go` / `send.go` / `render.go` 从不读取它——`-allow-brute` 打开的实际后果是**只发一次基础请求、不迭代口令、然后以完整置信度报 `no-hit`**：目标付了一次登录尝试，换一个从未执行的验证。这属于没人会追回来的假阴性，而它已被三个入口承诺过（CLI `dangerNote`、`skills/nuclei-scan/SKILL.md`、`docs/SANDBOX.md`）。按 §2 与 §17 一步到位收掉：闸门对 `ClassBrute` 无条件返回 `brute-unimplemented`，`-allow-brute` 从 flag、help、`dangerNote`、两处文案与测试断言里一并删除，旧 flag 走 `unsupported option` 硬失败而不是静默忽略。爆破执行体随搬运清单第 4 项（`internal/pocengine/brute.go` 111 行加 `pkg` 侧爆破引擎）落地时再连着开关一起加回来。
+
+未同步项：`intercept/risk.go:75-76` 的 `+20` 信号仍匹配 `-allow-(brute|exploit)` 文本。删它属于放宽命令判定面（§15 需单独批准），且留着只会对一个已经打不出的参数名多算一次分，方向保守，本轮不动。
 
 ### 7.4 与 `intercept` / `guard` 的接合（**高危，需你单独批准**）
 

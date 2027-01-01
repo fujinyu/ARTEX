@@ -295,8 +295,11 @@ Two things gate what is sent at all. The corpus ships with a classification
 manifest that records, per template, whether it sweeps credentials or changes
 state on the target, and a template with no entry there is never sent. Of the
 classes that do exist, only the read-only probes are on by default:
-credential sweeps need `-allow-brute` and state-changing templates need
-`-allow-exploit`. Both unlock this command only, never the task scope. Templates
+state-changing templates need `-allow-exploit`, which unlocks this command only,
+never the task scope. Credential sweeps have no flag: this build parses a sweep
+template but never iterates its candidates, so sending one would cost the target
+a login attempt and still report a clean result. They are skipped as
+`brute-unimplemented`. Templates
 that need a callback (OOB) and UDP requests are skipped with a reason rather than
 silently dropped, because the worker has no route for either; a run that reports
 `skipped` says nothing about whether the vulnerability is present.
