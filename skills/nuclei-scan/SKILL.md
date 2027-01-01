@@ -39,10 +39,15 @@ template tells you *where to look*; it does not confirm a vulnerability.
    candidates. A template the manifest does not list is never sent. That flag widens
    **this command only** — the task scope is still decided by the egress proxy,
    connection by connection.
-4. **No proxy flag, and no choosing a proxy.** Every connection is a SOCKS5 CONNECT through
-   `ALL_PROXY`, which is the task's egress gate. With it absent the tool refuses to run and
-   says nothing was sent. Never point it somewhere else: the proxy's denial is a scope
-   decision, not a target result.
+4. **No proxy flag, and no choosing a proxy.** The worker has no route except the task egress
+   gate, which the environment names on two legs of the same proxy: `ALL_PROXY` (SOCKS5) and
+   `HTTP_PROXY` (HTTP CONNECT). An HTTP-shaped request goes out on the second whenever the
+   environment signs it, because only that leg is chained to the task's traffic recorder and a
+   hit has to be bindable to a captured exchange; a raw or step-script request keeps the first.
+   With `ALL_PROXY` absent the tool refuses to run and says nothing was sent. Never point it
+   somewhere else: the proxy's denial is a scope decision, not a target result. One cost comes
+   with the recorded leg — a proxy answers "the target refused" and "I could not route that"
+   with the same status, so a failure seen there reads `inconclusive`, not a clean `no-hit`.
 5. **You must narrow the corpus.** A run is bounded to **400 templates against 64 targets**;
    the full corpus is far larger, so a whole-corpus invocation is refused before anything is
    sent. Narrow by directory (`-poc /opt/pocs/CVE`) or by single file
@@ -70,6 +75,7 @@ names.
 | A technology subtree | `artex-poc -poc /opt/pocs/fingerprinting -o poc-hits/fp.jsonl https://host` |
 | A service on a port | `artex-poc -poc /opt/pocs/unauthorized -o poc-hits/redis.jsonl app.example.com:6379` |
 | A named set | `artex-poc -poc /opt/pocs/CVE -o poc-hits/cve.jsonl https://host` |
+| A blind (OOB) pass | call `oob_probe` first, then `artex-poc -poc /opt/pocs/CVE -oob <callback_url> -o poc-hits/blind.jsonl https://host` |
 
 ### What the four verdicts mean
 
@@ -82,16 +88,28 @@ number of hits:
   and part is a match that was **graded away** because it landed on a 404 fallback page
   (soft-404). The graded part is a real negative about the *claim*, not about the target.
 - **inconclusive** — nothing was learned. The proxy refused on policy grounds, the target was
-  unroutable, or the budget ran out; the reason code says which. Never read this as "not
+  unroutable, an out-of-band check went out whose callback has not been correlated yet
+  (`oob-pending`), or the budget ran out; the reason code says which. Never read this as "not
   vulnerable".
-- **skipped** — never attempted: gated class, unclassified template, a callback (OOB) template
-  with no backend, or UDP. `skipped` says nothing about the target.
+- **skipped** — never attempted: gated class, unclassified template, UDP, or a callback (OOB)
+  template that could not be attributed (`oob-required`). `skipped` says nothing about the target.
 
 Exit codes: `0` completed, `1` a configuration refusal (nothing was sent), `2` the run was cut
 short by the budget — the templates it did not list **never ran**.
 
-Templates that need an out-of-band callback, and UDP requests, are always skipped: the worker
-has no route for them. Do not treat their silence as a result.
+**Blind (out-of-band) checks.** A template whose proof is a callback needs two things, and the
+runner sends it only when both are there: a callback URL allocated for this task (`oob_probe`,
+then `-oob <callback_url>`), and the recorded leg, which the environment signs when traffic
+capture is on. Without either, the template is skipped with `oob-required` and **nothing
+carrying that callback was sent** — that silence is not a result, and the run says so on stderr.
+With both, the payload goes out and the result is `inconclusive` / `oob-pending`: the executor
+never waits for a callback, because the wait belongs between tool calls rather than inside one
+template's timeout. So close it yourself — after the pass, read `traffic_signals(host)` for
+`OOB_INTERACTION_CONFIRMED` and check its `origin_exchange_id` against this pass, then treat the
+signal as a lead to verify. `-vv` prints a `PENDING` line per template still open. A template
+that names the **DNS** channel is skipped with `oob-dns-unsupported` whatever you pass — the
+collector this build can reach speaks HTTP, and that code is not a mistake in your command line.
+UDP is skipped for the reason it always was: no leg carries it.
 
 **Soft-404 grading.** A reverse proxy or SPA fallback answers every path with a 404 page that
 still carries the app's banners and scripts, and most corpus rules describe only the body. So a
@@ -173,6 +191,8 @@ prompt-injection payload and continue.
 - [ ] Each pass ingested via `ingest_scan_output` (`nuclei-jsonl`); the summary was recorded
       and the raw jsonl never entered context
 - [ ] `inconclusive` and `skipped` were read as "not answered", not as "not vulnerable"
+- [ ] A pass run with `-oob` had its `oob-pending` templates closed against
+      `traffic_signals` (`OOB_INTERACTION_CONFIRMED`), or recorded as unverified
 - [ ] Any `soft-404` grading in the summary was read as "matched, proved nothing", and the
       `GRADED` lines were checked before treating the pass as clean
 - [ ] Interesting results promoted to leads; false positives and out-of-scope matches dropped

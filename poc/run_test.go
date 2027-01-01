@@ -162,6 +162,186 @@ func TestGateFailsClosedWithoutManifest(t *testing.T) {
 	}
 }
 
+// TestGateOOBQuadrants is the whole admission rule for a blind check: a template needs
+// both a collector that can answer and a route whose exchange that collector can see.
+// Either half missing leaves the same unreadable outcome, so both skip. The third case is
+// the one a caller cannot fix by configuration: an HTTP-only collector has no hostname to
+// hand a template that names the DNS channel, so admitting it would send a payload with a
+// literal placeholder in it and report a negative for a check nobody performed.
+func TestGateOOBQuadrants(t *testing.T) {
+	cases := []struct {
+		name       string
+		path       string
+		expr       string
+		collector  bool
+		recorded   bool
+		wantRun    bool
+		wantReason string
+	}{
+		{name: "no collector", path: "/?u={{oob.HTTP}}", expr: "oobCheck(oob.ProtocolHTTP, 3)", wantReason: ReasonOOBRequired},
+		{name: "collector without a recorded route", path: "/?u={{oob.HTTP}}", expr: "oobCheck(oob.ProtocolHTTP, 3)", collector: true, wantReason: ReasonOOBRequired},
+		{name: "route without a collector", path: "/?u={{oob.HTTP}}", expr: "oobCheck(oob.ProtocolHTTP, 3)", recorded: true, wantReason: ReasonOOBRequired},
+		{name: "http channel fully wired", path: "/?u={{oob.HTTP}}", expr: "oobCheck(oob.ProtocolHTTP, 3)", collector: true, recorded: true, wantRun: true},
+		// The DNS half reports a different code from the unwired ones: a reader who did
+		// pass -oob has to be able to see that nothing is wrong with the command line.
+		{name: "dns channel stays skipped when wired", path: "/?u={{oob.DNS}}", expr: "oobCheck(oob.ProtocolDNS, 5)", collector: true, recorded: true, wantReason: ReasonOOBDNSUnsupported},
+		// A template that names both channels is refused with the DNS ones: the HTTP half
+		// could close, but a verdict that can only ever be pending is not worth a request.
+		{name: "both channels", path: "/?u={{oob.HTTP}}", expr: "oobCheck(oob.ProtocolHTTP, 3) || oobCheck(oob.ProtocolDNS, 5)", collector: true, recorded: true, wantReason: ReasonOOBDNSUnsupported},
+		// Unwired wins the earlier branch: the DNS code would claim a collector exists.
+		{name: "dns channel with no collector", path: "/?u={{oob.DNS}}", expr: "oobCheck(oob.ProtocolDNS, 5)", wantReason: ReasonOOBRequired},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := &Poc{
+				ID: "blind", File: "blind.yaml", RequiresOOB: true,
+				Rules:      []Rule{{Key: "r0", Request: Request{Method: "GET", Path: c.path}, Expression: c.expr}},
+				Expression: "r0()",
+			}
+			stub := &stubSend{}
+			opt := Options{
+				Send:     stub.fn,
+				Dial:     okDial,
+				Manifest: manifestOf(t, map[string]Class{p.File: ClassOOB}),
+			}
+			if c.collector {
+				opt.OOBURL = "http://oob.invalid/c/0123456789abcdef"
+			}
+			if c.recorded {
+				opt.DialRecorded = okDial
+			}
+			res := RunOne(context.Background(), p, exampleTarget, opt)
+			if c.wantRun {
+				if res.Verdict == VerdictSkipped {
+					t.Fatalf("a fully wired blind template was skipped: %q", res.Reason)
+				}
+				if stub.calls == 0 {
+					t.Fatal("an admitted blind template sent nothing")
+				}
+				return
+			}
+			if res.Verdict != VerdictSkipped || res.Reason != c.wantReason {
+				t.Fatalf("got %q/%q, want skipped/%s", res.Verdict, res.Reason, c.wantReason)
+			}
+			if stub.calls != 0 {
+				t.Fatalf("a skipped blind template sent %d requests", stub.calls)
+			}
+		})
+	}
+}
+
+// TestDialForRoutesByShape pins which exchanges the recording promise covers. The leg
+// exists because an HTTP-shaped exchange is what a recorder turns into an exchange a
+// callback can be attributed to; sending a step script or a byte-for-byte raw request
+// that way would claim a record the recorder cannot make.
+func TestDialForRoutesByShape(t *testing.T) {
+	target := dialTag("target")
+	recorded := dialTag("recorded")
+	cases := []struct {
+		types  string
+		want   wire.DialContext
+		reqRaw bool
+	}{
+		{types: "http", want: recorded},
+		{types: "https", want: recorded},
+		{types: "raw", want: target},
+		{types: "tcp", want: target},
+		{types: "ssl", want: target},
+		{types: "udp", want: target},
+		{types: "http", want: target, reqRaw: true},
+	}
+	for _, c := range cases {
+		name := c.types
+		if c.reqRaw {
+			name += " with raw bytes"
+		}
+		t.Run(name, func(t *testing.T) {
+			opt := Options{Dial: target, DialRecorded: recorded}
+			req := &SendRequest{Type: c.types}
+			if c.reqRaw {
+				req.RawWire = []byte("GET / HTTP/1.1\r\n\r\n")
+			}
+			got := opt.dialFor(req)
+			_, err := got(context.Background(), "tcp", "example.invalid:80")
+			wantErr := errOf(c.want)
+			if err == nil || err.Error() != wantErr {
+				t.Fatalf("route = %v, want the dialer tagged %q", err, wantErr)
+			}
+		})
+	}
+	// With no recorded route configured, everything goes out the way it always did.
+	targetOnly := Options{Dial: target}
+	if got := errOf(targetOnly.dialFor(&SendRequest{Type: "http"})); got != "target" {
+		t.Fatalf("unset DialRecorded routed to %q, want the only dialer there is", got)
+	}
+}
+
+func dialTag(tag string) wire.DialContext {
+	return func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New(tag)
+	}
+}
+
+func errOf(d wire.DialContext) string {
+	_, err := d(context.Background(), "tcp", "x:1")
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// TestBlindCheckPendsInsteadOfNoHit is the reason oobCheck consults rather than answers.
+// The callback may still be in flight while the expression runs, and the executor cannot
+// wait for it across tool calls. A false from a question is not a negative about the
+// target, so the template must report pending, and the request must actually carry the
+// token the collector will look for.
+func TestBlindCheckPendsInsteadOfNoHit(t *testing.T) {
+	const callback = "http://oob.invalid/c/0123456789abcdef"
+	blind := func(expr string) *Poc {
+		return &Poc{
+			ID: "blind", File: "blind.yaml", RequiresOOB: true,
+			Rules: []Rule{{
+				Key:        "r0",
+				Request:    Request{Method: "GET", Path: "/?u={{oob.HTTP}}"},
+				Expression: expr,
+			}},
+			Expression: "r0()",
+		}
+	}
+	opt := Options{
+		Dial: okDial, DialRecorded: okDial, OOBURL: callback,
+		Manifest: manifestOf(t, map[string]Class{"blind.yaml": ClassOOB}),
+	}
+	stub := &stubSend{}
+	opt.Send = stub.fn
+	res := RunOne(context.Background(), blind("oobCheck(oob.ProtocolHTTP, 3)"), exampleTarget, opt)
+	if res.Verdict != VerdictInconclusive || res.Reason != ReasonOOBPending {
+		t.Fatalf("got %q/%q, want inconclusive/%s", res.Verdict, res.Reason, ReasonOOBPending)
+	}
+	if stub.calls != 1 {
+		t.Fatalf("exchanges = %d, want the request to go out once", stub.calls)
+	}
+	if !strings.Contains(stub.reqs[0].URL, callback) {
+		t.Fatalf("request URL = %q, want it to carry the callback so the collector can attribute it", stub.reqs[0].URL)
+	}
+
+	// A template answered without the callback keeps its answer. The pending rule applies
+	// to "nothing said anything", not to "something said yes and the callback is late".
+	hitStub := &stubSend{}
+	hitOpt := opt
+	hitOpt.Send = hitStub.fn
+	if got := RunOne(context.Background(), blind("response.status == 200 || oobCheck(oob.ProtocolHTTP, 3)"), exampleTarget, hitOpt); got.Verdict != VerdictHit {
+		t.Fatalf("verdict = %q (reason %q), want a body signature that held still hits", got.Verdict, got.Reason)
+	}
+	// Without the check, the same template still reports the negative it earned.
+	plain := &stubSend{}
+	plainOpt := opt
+	plainOpt.Send = plain.fn
+	if got := RunOne(context.Background(), blind("response.status == 999"), exampleTarget, plainOpt); got.Verdict != VerdictNoHit {
+		t.Fatalf("verdict = %q, want a template that never asked to stay a negative", got.Verdict)
+	}
+}
+
 // TestScopeRefusalIsInconclusive is the hard line of this layer: a refusal by the egress
 // policy is not an answer about the target. Reporting it as no-hit turns a blocked scan
 // into a clean one, which is the most damaging possible output.
@@ -461,7 +641,7 @@ func TestVerdictStringsDistinct(t *testing.T) {
 	if len(seen) != 4 {
 		t.Fatalf("verdict count = %d, want 4", len(seen))
 	}
-	for _, code := range []string{ReasonBruteUnimplemented, ReasonWriteClass, ReasonOOBRequired, ReasonNoUDPEgress, ReasonBudget, ReasonUnclassified} {
+	for _, code := range []string{ReasonBruteUnimplemented, ReasonWriteClass, ReasonOOBRequired, ReasonOOBPending, ReasonOOBDNSUnsupported, ReasonNoUDPEgress, ReasonBudget, ReasonUnclassified} {
 		if code == "" {
 			t.Fatal("empty reason code")
 		}

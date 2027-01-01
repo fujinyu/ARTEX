@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -415,6 +416,238 @@ func TestNoProxyMeansNothingSent(t *testing.T) {
 	}
 }
 
+// fakeHTTPProxy is the same task proxy seen from its HTTP leg: it answers CONNECT with
+// a tunnel and then plays the origin inside it, so an exchange completes end to end.
+// The recording itself happens in the proxy behind this one and is out of reach of a CLI
+// test; what is in reach, and what these tests are about, is which leg a request is put
+// on and whether the callback URL reached the request that was sent.
+type fakeHTTPProxy struct {
+	t         *testing.T
+	mu        sync.Mutex
+	tunnels   []string
+	callbacks []string
+	ln        net.Listener
+}
+
+func startFakeHTTPProxy(t *testing.T) *fakeHTTPProxy {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	fp := &fakeHTTPProxy{t: t, ln: ln}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go fp.handle(c)
+		}
+	}()
+	return fp
+}
+
+func (fp *fakeHTTPProxy) addr() string { return fp.ln.Addr().String() }
+
+func (fp *fakeHTTPProxy) seen() []string {
+	fp.mu.Lock()
+	defer fp.mu.Unlock()
+	return append([]string(nil), fp.tunnels...)
+}
+
+func (fp *fakeHTTPProxy) sentTo() []string {
+	fp.mu.Lock()
+	defer fp.mu.Unlock()
+	return append([]string(nil), fp.callbacks...)
+}
+
+func (fp *fakeHTTPProxy) count() int {
+	fp.mu.Lock()
+	defer fp.mu.Unlock()
+	return len(fp.tunnels)
+}
+
+func (fp *fakeHTTPProxy) handle(c net.Conn) {
+	defer c.Close()
+	br := bufio.NewReader(c)
+	req, err := http.ReadRequest(br)
+	if err != nil || req.Method != http.MethodConnect {
+		return
+	}
+	fp.mu.Lock()
+	fp.tunnels = append(fp.tunnels, req.Host)
+	fp.mu.Unlock()
+	if _, err := io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
+		return
+	}
+	inner, err := http.ReadRequest(br)
+	if err != nil {
+		return
+	}
+	fp.mu.Lock()
+	fp.callbacks = append(fp.callbacks, inner.Header.Get("X-Callback"))
+	fp.mu.Unlock()
+	// 404 with no body: the template's own expression is what decides, and the only
+	// thing this leg has to prove is that an exchange happened on it.
+	_, _ = io.WriteString(c, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+}
+
+// getenvSigned adds the HTTP leg to getenvFor. The credentials are the shape the worker
+// gets when capture is on: sandbox.captureExecEnv puts the exec's call token in the
+// password position, and proxyconn reads their presence as "this traffic will be
+// recorded". The value here is synthetic.
+func getenvSigned(socksAddr, httpAddr, pocsDir string) func(string) string {
+	base := getenvFor(socksAddr, pocsDir)
+	return func(k string) string {
+		if k == "HTTP_PROXY" && httpAddr != "" {
+			return "http://task:synthetic-call-token@" + httpAddr
+		}
+		return base(k)
+	}
+}
+
+// writeOOBCorpus writes one template that can only be decided out of band, on the channel
+// named by the argument: "HTTP" is a callback this build can receive, "DNS" is one it can
+// only ever skip. The class is probe on purpose: the out-of-band question is independent of
+// the danger classes, and a template needing both unlocks would say nothing about either.
+func writeOOBCorpus(t *testing.T, channel string) string {
+	t.Helper()
+	dir := t.TempDir()
+	body := "set:\n  r1: randomInt(10000, 99999)\ninfo:\n  name: synthetic blind fixture\n  severity: info\nrules:\n  r0:\n    stop_if_match: true\n    request:\n      method: GET\n      path: /blind-{{r1}}\n      headers:\n        X-Callback: '{{oob." + channel + "}}'\n    expression: response.status == 42424 || oobCheck(oob.Protocol" + channel + ", 3)\n"
+	if err := os.WriteFile(filepath.Join(dir, "blind.yaml"), []byte(body), 0o600); err != nil {
+		t.Fatalf("write template: %v", err)
+	}
+	manifest := `{"version":1,"templates":{"blind.yaml":{"class":"probe","has-brute":false,"has-write-method":false,"has-upload-form":false,"has-multipart-upload":false,"needs-oob":true}}}`
+	if err := os.WriteFile(filepath.Join(dir, manifestName), []byte(manifest), 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	return dir
+}
+
+// TestOOBNeedsACallbackAndARecordedLeg is the whole contract of -oob in one table. Both
+// halves are required, and for different reasons: the callback URL is what makes the
+// request checkable, and the recorded leg is what makes the check attributable to the
+// exchange that carried it. Given one without the other, the template must stay skipped
+// and no traffic may go out, because a payload nobody can attribute would produce a
+// no-hit for a verification that was never possible. A template on a channel that cannot
+// close at all stays skipped with a code that says so, whatever else is wired.
+func TestOOBNeedsACallbackAndARecordedLeg(t *testing.T) {
+	const callback = "http://192.0.2.10:8788/c/0123456789abcdef"
+	cases := []struct {
+		name     string
+		channel  string
+		signed   bool
+		giveOOB  bool
+		wantLine string
+		wantNote bool
+	}{
+		{name: "recorded leg, no callback", channel: "HTTP", signed: true, wantLine: "skipped: " + poc.ReasonOOBRequired + " 1"},
+		{name: "callback, unsigned leg", channel: "HTTP", giveOOB: true, wantLine: "skipped: " + poc.ReasonOOBRequired + " 1", wantNote: true},
+		{name: "callback on the recorded leg", channel: "HTTP", signed: true, giveOOB: true, wantLine: "inconclusive: " + poc.ReasonOOBPending + " 1"},
+		// Fully wired and still skipped, on a code of its own: -oob worked, the DNS
+		// channel is the thing this build cannot close.
+		{name: "dns channel with everything wired", channel: "DNS", signed: true, giveOOB: true, wantLine: "skipped: " + poc.ReasonOOBDNSUnsupported + " 1"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := writeOOBCorpus(t, c.channel)
+			socks := startFakeProxy(t, 0x00)
+			recorded := startFakeHTTPProxy(t)
+			var httpAddr string
+			if c.signed {
+				httpAddr = recorded.addr()
+			}
+			args := []string{"-poc", dir, "-v"}
+			if c.giveOOB {
+				args = append(args, "-oob", callback)
+			}
+			args = append(args, "http://target.invalid:8080")
+			var out, errOut strings.Builder
+			code := run(context.Background(), args, getenvSigned(socks.addr(), httpAddr, ""), &out, &errOut)
+			if code != 0 {
+				t.Fatalf("exit = %d, want 0 (%s)", code, errOut.String())
+			}
+			if !strings.Contains(errOut.String(), c.wantLine) {
+				t.Fatalf("summary = %q, want %q", errOut.String(), c.wantLine)
+			}
+			if got := strings.Contains(errOut.String(), "-oob was not honoured"); got != c.wantNote {
+				t.Fatalf("honoured note present = %v, want %v (%s)", got, c.wantNote, errOut.String())
+			}
+			if socks.count() != 0 {
+				t.Fatalf("the SOCKS leg was asked for %v; a template that sends at all sends on the recorded leg, and one that must not send must not reach either", socks.seen())
+			}
+			wantTunnels := 0
+			if c.signed && c.giveOOB && c.channel == "HTTP" {
+				wantTunnels = 1
+			}
+			if recorded.count() != wantTunnels {
+				t.Fatalf("recorded leg tunnels = %v, want %d", recorded.seen(), wantTunnels)
+			}
+			if wantTunnels == 1 {
+				if got := recorded.sentTo(); len(got) != 1 || got[0] != callback {
+					t.Fatalf("callback header = %q, want the allocated URL rendered into the request", got)
+				}
+				if !strings.Contains(out.String(), "PENDING ") {
+					t.Fatalf("stdout = %q, want the pending template named under -v", out.String())
+				}
+			}
+		})
+	}
+}
+
+// TestBadOOBValueSendsNothing pins that the callback URL is checked with the rest of the
+// arguments, before the proxy is consulted or a template loaded. A relative or non-HTTP
+// value renders into a payload that can never call back, which is the failure the skip
+// path exists to avoid.
+func TestBadOOBValueSendsNothing(t *testing.T) {
+	const token = "0123456789abcdef"
+	for _, bad := range []string{
+		"192.0.2.10:8788/c/" + token,
+		"ftp://192.0.2.10/c/" + token,
+		"http://192.0.2.10/c/" + token + "?k=v",
+		"http://192.0.2.10/c/" + token + "#frag",
+		"http://user:pass@192.0.2.10/c/" + token,
+		"not a url at all",
+	} {
+		_, err := parseArgs([]string{"-oob", bad, "http://target.invalid"})
+		if err == nil {
+			t.Errorf("-oob %q was accepted", bad)
+			continue
+		}
+		// The value is a mailbox token. Tool output is retained, so an error that quotes
+		// the input would put it somewhere it does not belong.
+		if strings.Contains(err.Error(), token) || strings.Contains(err.Error(), "user:pass") {
+			t.Errorf("-oob %q error echoes the value: %v", bad, err)
+		}
+	}
+	for _, good := range []string{
+		"http://192.0.2.10:8788/c/" + token,
+		"https://oob.invalid/c/" + token,
+	} {
+		o, err := parseArgs([]string{"-oob=" + good, "http://target.invalid"})
+		if err != nil {
+			t.Errorf("-oob %q rejected: %v", good, err)
+			continue
+		}
+		if o.oobURL != good {
+			t.Errorf("oobURL = %q, want it stored verbatim", o.oobURL)
+		}
+	}
+	dir := writeOOBCorpus(t, "HTTP")
+	fp := startFakeProxy(t, 0x00)
+	var out, errOut strings.Builder
+	code := run(context.Background(), []string{"-poc", dir, "-oob", "192.0.2.10:8788/c/" + token, "http://target.invalid:8080"},
+		getenvFor(fp.addr(), ""), &out, &errOut)
+	if code != 1 || !strings.Contains(errOut.String(), "Nothing was sent") {
+		t.Fatalf("exit = %d, stderr = %q, want a refused run", code, errOut.String())
+	}
+	if fp.count() != 0 {
+		t.Fatalf("proxy was asked for %v after a bad -oob", fp.seen())
+	}
+}
+
 // The worker image ships this tool under its own name, with the corpus that feeds it.
 // Two things are locked here: the binary is not installed as a substitute for another
 // program (unlike artex-nmap, which deliberately shadows nmap), and the default corpus
@@ -454,7 +687,7 @@ func TestHelpStatesTheDefaultSurface(t *testing.T) {
 	if code := run(context.Background(), []string{"-h"}, func(string) string { return "" }, &out, &errOut); code != 0 {
 		t.Fatalf("exit = %d", code)
 	}
-	for _, want := range []string{"-allow-exploit", "read-only", "brute-unimplemented", strconv.Itoa(poc.MaxTemplates), ingestHint} {
+	for _, want := range []string{"-allow-exploit", "read-only", "brute-unimplemented", strconv.Itoa(poc.MaxTemplates), ingestHint, "-oob", "oob-required"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("help omits %q:\n%s", want, out.String())
 		}

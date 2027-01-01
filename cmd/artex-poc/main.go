@@ -3,17 +3,27 @@
 // them into the asset graph without a second ingestion path. It is installed in
 // the task worker image (Dockerfile.worker) as /usr/local/bin/artex-poc.
 //
-// The worker has no default route. Its only way out is the task egress proxy
-// named by ALL_PROXY, which applies the task scope, the never-list and the audit
-// log. Every connection this command makes is one SOCKS5 CONNECT through that
-// proxy, so the proxy still decides every connection and nothing here widens the
-// scope: a target the scope denies stays denied.
+// The worker has no default route. Its only way out is the task egress proxy,
+// which applies the task scope, the never-list and the audit log, and the
+// environment names it twice: ALL_PROXY on its SOCKS5 leg, HTTP_PROXY on its HTTP
+// leg. Every connection this command makes is a CONNECT through that proxy, so
+// the proxy still decides every connection and nothing here widens the scope: a
+// target the scope denies stays denied.
 //
-// Reply codes carry that decision and are read the way artex-fingerprint reads
-// them. 0x05 proves the target refused. 0x02 (not allowed by ruleset) proves
+// An HTTP-shaped request goes out on the HTTP leg whenever the environment signs
+// it, because only that leg is chained to the task's traffic recorder. That is the
+// difference between a hit a reader can bind to a captured exchange and bytes in a
+// directory, and an out-of-band callback needs it: the callback is attributed to
+// the recorded request that carried its token. A raw or step-script request keeps
+// the SOCKS5 leg, because its bytes are not an exchange the recorder could name.
+//
+// Reply codes carry the scope decision and are read the way artex-fingerprint
+// reads them. 0x05 proves the target refused. 0x02 (not allowed by ruleset) proves
 // nothing about the target and is reported as inconclusive, never as a negative
 // result. That distinction is the whole point: a PoC that could not be delivered
-// is not a PoC that failed.
+// is not a PoC that failed. The HTTP leg cannot offer the first half of it: a
+// proxy answers a target that refused and a host it could not route to with the
+// same 502, so a failure seen through that leg is reported as inconclusive.
 //
 // Two things gate what actually gets sent. The corpus ships with a classification
 // manifest recording, per template, whether it sweeps credentials or changes state
@@ -35,6 +45,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -43,6 +54,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Autumn-27/artex/internal/proxyconn"
 	"github.com/Autumn-27/artex/internal/socksconn"
 	"github.com/Autumn-27/artex/poc"
 	"github.com/Autumn-27/artex/wire"
@@ -57,18 +69,21 @@ const (
 	manifestName = "CLASSES.json"
 )
 
-const supportedHelp = "Supported: -poc <dir|file>, -o <hits.jsonl>, -evidence <dir>, -allow-exploit, -v, and targets as URL or host:port."
+const supportedHelp = "Supported: -poc <dir|file>, -o <hits.jsonl>, -evidence <dir>, -oob <callback-url>, -allow-exploit, -v, and targets as URL or host:port."
+
+const oobNote = "-oob takes the callback_url an earlier oob_probe allocated for this task. Without it an out-of-band template is skipped with oob-required: sending a payload whose callback nobody can attribute would report a negative for a check that was never made. A template that names the DNS channel is skipped with oob-dns-unsupported instead, and that one stays skipped whatever the command line says, because the collector this build can reach speaks HTTP."
 
 const dangerNote = "Default surface is read-only probes. State-changing templates need -allow-exploit, which unlocks this command only, never the task scope. Credential-sweep templates are always skipped (brute-unimplemented): this build cannot iterate candidates, so running one would cost the target a login attempt and report a clean result for a check that never happened."
 
 const leadNote = "A match is an unverified scanner lead. Ingest with ingest_scan_output format=nuclei-jsonl and reproduce from the evidence directory before treating it as a finding."
 
-const bypassNote = "Do not point this at a proxy of your own choosing: ALL_PROXY is the task's egress gate, and its denial is a scope decision, not a target result."
+const bypassNote = "Do not point this at a proxy of your own choosing: ALL_PROXY and HTTP_PROXY are the two legs of the task's egress gate, and their denial is a scope decision, not a target result."
 
 type options struct {
 	corpusFlag string
 	outPath    string
 	evidDir    string
+	oobURL     string
 	allowWrite bool
 	verbose    bool
 	targets    []poc.Target
@@ -84,8 +99,8 @@ func main() {
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprintf(stdout, "artex-poc (ARTEX task-proxy PoC template runner, nuclei-JSONL output)\nEvaluates PoC templates through the task egress proxy (ALL_PROXY).\n%s\n%s\n%s\n%s\nBudgets: %d targets, %d templates, %d in flight, %s per request, %s per template, %s per run.\n",
-			supportedHelp, dangerNote, leadNote, bypassNote,
+		fmt.Fprintf(stdout, "artex-poc (ARTEX task-proxy PoC template runner, nuclei-JSONL output)\nEvaluates PoC templates through the task egress proxy (ALL_PROXY, or its recorded HTTP leg when signed).\n%s\n%s\n%s\n%s\n%s\nBudgets: %d targets, %d templates, %d in flight, %s per request, %s per template, %s per run.\n",
+			supportedHelp, oobNote, dangerNote, leadNote, bypassNote,
 			poc.MaxTargets, poc.MaxTemplates, poc.InFlight,
 			poc.PerRequestTimeout, poc.PerTemplateTimeout, poc.RunBudget)
 		return 0
@@ -110,6 +125,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		fmt.Fprintf(stderr, "artex-poc: %v\nNothing was sent: every connection must go through the task proxy.\n", err)
 		return 1
 	}
+	// AllowDNSOOB here does not claim a DNS collector exists. It keeps a DNS-only
+	// template in the loaded set so the run gate can refuse it by name, which puts it in
+	// the summary as a skip. Dropping it at load would make "no blind JNDI finding" out of
+	// a check that was never in the run.
 	col, err := poc.LoadPath(root, poc.LoadOptions{AllowOOB: true, AllowDNSOOB: true, MaxPocs: 0})
 	if err != nil {
 		fmt.Fprintf(stderr, "artex-poc: %v\nNothing was sent.\n", err)
@@ -133,6 +152,21 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		AllowWrite: opts.allowWrite,
 		CorpusRoot: root,
 		RunID:      runID,
+	}
+	// The recorded leg is taken whenever the environment signs it, not only when
+	// -oob is passed: what it buys is an exchange in the task's traffic table, which
+	// makes every hit bindable rather than only the blind ones.
+	//
+	// -oob is honoured only on top of it. A callback URL whose request is not recorded
+	// cannot be attributed to an exchange, so the claim it supports could never close;
+	// dropping the value puts those templates back on the skip path, which says so,
+	// rather than sending a payload that reports a negative for a check nobody can do.
+	var oobUnrecorded error
+	if pd, err := proxyconn.FromEnv(getenv); err == nil {
+		opt.DialRecorded = recordedDialer(pd)
+		opt.OOBURL = opts.oobURL
+	} else if opts.oobURL != "" {
+		oobUnrecorded = err
 	}
 	results, err := poc.Run(ctx, col.Pocs, opts.targets, opt)
 	truncated := errors.Is(err, poc.ErrOutOfBudget)
@@ -169,6 +203,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 
 	writeHitsTo(stdout, results, evidence, opts.verbose)
 	fmt.Fprintf(stderr, "%s\n", summary(results, truncated))
+	if oobUnrecorded != nil {
+		fmt.Fprintf(stderr, "artex-poc: -oob was not honoured: %v. Out-of-band templates were skipped with %s, and no payload carrying that callback was sent, so the skip says nothing about the target.\n",
+			oobUnrecorded, poc.ReasonOOBRequired)
+	}
 	if hits > 0 && opts.outPath != "" {
 		fmt.Fprintf(stdout, "wrote %s (%d hit(s)). Ingest with ingest_scan_output format=nuclei-jsonl.\n", opts.outPath, hits)
 	}
@@ -219,6 +257,14 @@ func parseArgs(args []string) (*options, error) {
 			o.evidDir = strings.TrimPrefix(a, "-evidence=")
 		case a == "-allow-exploit":
 			o.allowWrite = true
+		case a == "-oob":
+			v, err := next(a)
+			if err != nil {
+				return nil, err
+			}
+			o.oobURL = v
+		case strings.HasPrefix(a, "-oob="):
+			o.oobURL = strings.TrimPrefix(a, "-oob=")
 		case a == "-v" || a == "-vv":
 			o.verbose = true
 		case strings.HasPrefix(a, "-"):
@@ -234,7 +280,42 @@ func parseArgs(args []string) (*options, error) {
 	if len(o.targets) == 0 {
 		return nil, errors.New("no target given. " + supportedHelp)
 	}
+	if o.oobURL != "" {
+		if err := checkOOBURL(o.oobURL); err != nil {
+			return nil, err
+		}
+	}
 	return o, nil
+}
+
+// checkOOBURL rejects a callback address no template could use. The value is
+// interpolated verbatim into {{oob.HTTP}}, and the corpus appends a path to it
+// ({{oob.HTTP}}/xxe_test), so a relative value, a scheme other than http(s), a
+// credential or a query would put a malformed payload on the wire and then wait for
+// a callback that was never addressable. This is not a scope decision:
+// the egress proxy still arbitrates the callback host the way it arbitrates a target.
+//
+// The message is static and never quotes the value. A callback URL carries the token
+// that identifies its mailbox, and tool output is retained, so url.Parse's own error
+// text echoing the input would be the one leak in this path.
+func checkOOBURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return errors.New("-oob value is not a URL. Pass the callback_url from oob_probe unchanged")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("-oob wants an http or https callback URL, not another scheme")
+	}
+	if u.Host == "" {
+		return errors.New("-oob callback URL has no host")
+	}
+	if u.User != nil {
+		return errors.New("-oob callback URL carries credentials; the token belongs in the path")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("-oob callback URL has a query or fragment; a template appends a path to it")
+	}
+	return nil
 }
 
 // resolveCorpus applies -poc, then POCS_DIR, then the image default. POCS_DIR
@@ -306,6 +387,21 @@ func scopeDialer(d *socksconn.Dialer) wire.DialContext {
 	}
 }
 
+// recordedDialer is the same three-state contract on the other leg of the same
+// proxy. The difference is what a failure can prove: the HTTP proxy answers a target
+// that refused and a host it could not route to with one status, so nothing coming
+// back from here is a negative about the target and every failure is reported as a
+// scope-side reason.
+func recordedDialer(d *proxyconn.Dialer) wire.DialContext {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := d.DialContext(ctx, network, addr)
+		if err == nil {
+			return conn, nil
+		}
+		return nil, &poc.ScopeError{Reason: proxyconn.Reason(err)}
+	}
+}
+
 func writeHits(path string, results []poc.Result, runID string) (int, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -341,8 +437,17 @@ func writeHitsTo(w io.Writer, results []poc.Result, evidence map[string][]string
 	}
 	if verbose {
 		for _, r := range results {
-			if r.Verdict == poc.VerdictInconclusive && len(r.Errors) > 0 {
+			if r.Verdict != poc.VerdictInconclusive {
+				continue
+			}
+			// A pending callback has no error to print: the request went out and its answer
+			// arrives in a later tool call. It still needs naming, or the count in the summary
+			// has no template attached to it and nothing to correlate against a signal.
+			switch {
+			case len(r.Errors) > 0:
 				fmt.Fprintf(w, "UNDECIDED %s on %s: %s\n", templateID(r), location(r), r.Errors[len(r.Errors)-1])
+			case r.Reason == poc.ReasonOOBPending:
+				fmt.Fprintf(w, "PENDING %s on %s: the callback is not correlated yet; check traffic_signals for OOB_INTERACTION_CONFIRMED\n", templateID(r), location(r))
 			}
 		}
 		// Graded matches are printed with the verdict that hides them, so -vv answers

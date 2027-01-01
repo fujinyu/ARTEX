@@ -52,6 +52,9 @@ func TestArtexPocRiskClassIsLocked(t *testing.T) {
 		"artex-poc -poc /opt/pocs -o hits.jsonl http://203.0.113.10:8080",
 		"/usr/local/bin/artex-poc app.example.com",
 		"artex-poc -poc pocs/CVE -evidence ev http://203.0.113.10 > /dev/null",
+		// A callback address is not an unlock: it names the platform's own listener, and
+		// the template that uses it is still classified probe by the manifest.
+		"artex-poc -poc /opt/pocs -oob http://192.0.2.10:8788/c/0123456789abcdef http://203.0.113.10:8080",
 	}
 	for _, cmd := range plain {
 		got := ScoreRisk("Bash", bash(cmd))

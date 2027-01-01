@@ -285,11 +285,15 @@ so such a result ingests under the name the operator scanned.
 
 Declarative vulnerability templates run through
 [cmd/artex-poc](../cmd/artex-poc), installed as `/usr/local/bin/artex-poc` with
-its corpus at `/opt/pocs`. It resolves every connection through the same task
-proxy, so the proxy's scope, never-list and audit log still decide each one. Its
-reply code decides what a failure means: an active refusal by the target is a
-miss, a policy denial is `inconclusive` and carries the reason the proxy gave,
-never a negative result.
+its corpus at `/opt/pocs`. It reaches the same task proxy on both of its legs, so the
+proxy's scope, never-list and audit log still decide every connection: an HTTP-shaped
+request goes out over HTTP CONNECT whenever the environment signs that leg, because
+only that leg is chained to the traffic recorder, and a raw or step-script request
+keeps SOCKS5. Which leg failed decides what a failure can prove. A SOCKS5 reply code
+separates an active refusal by the target, which is a miss, from a policy denial; the
+HTTP leg answers a refused target and an unroutable host with the same status, so a
+failure seen there is `inconclusive` rather than a negative. A policy denial is
+`inconclusive` on either leg and carries the reason the proxy gave.
 
 Two things gate what is sent at all. The corpus ships with a classification
 manifest that records, per template, whether it sweeps credentials or changes
@@ -299,10 +303,17 @@ state-changing templates need `-allow-exploit`, which unlocks this command only,
 never the task scope. Credential sweeps have no flag: this build parses a sweep
 template but never iterates its candidates, so sending one would cost the target
 a login attempt and still report a clean result. They are skipped as
-`brute-unimplemented`. Templates
-that need a callback (OOB) and UDP requests are skipped with a reason rather than
-silently dropped, because the worker has no route for either; a run that reports
-`skipped` says nothing about whether the vulnerability is present.
+`brute-unimplemented`. UDP requests are
+skipped with a reason rather than silently dropped, because no leg carries them. A
+template that needs a callback (OOB) runs only when both halves of the claim exist:
+`-oob <callback_url>` carrying the token an earlier `oob_probe` allocated for this task,
+and the signed recorded leg to send it on. Its payload then goes out and the verdict is
+`inconclusive` / `oob-pending`, because the callback is attributed to the recorded
+exchange that carried its token and the wait belongs to the agent rather than to one
+template's timeout. With either half missing the template is skipped as `oob-required`,
+which says nothing about whether the vulnerability is present. A template naming the DNS
+channel is skipped as `oob-dns-unsupported` instead: the collector answers HTTP, and no
+callback URL can make that one close.
 
 `-o <file>` writes nuclei-compatible JSONL for
 `ingest_scan_output(format=nuclei-jsonl)`. A match lands in the graph as an

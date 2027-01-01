@@ -406,10 +406,14 @@ func (p *Poc) OOBRefs() (useHTTP, useDNS bool) {
 	}
 	scan := func(s string) {
 		low := strings.ToLower(s)
-		if strings.Contains(low, "oob.dns") {
+		// Two spellings of the same channel. `{{oob.DNS}}` names it in a payload, and
+		// `oobCheck(oob.ProtocolDNS, 5)` names it as the DSL argument the corpus
+		// actually writes; neither contains the other.
+		if strings.Contains(low, "oob.dns") || strings.Contains(low, "oob.protocoldns") {
 			useDNS = true
 		}
-		if strings.Contains(low, "oob.http") || strings.Contains(low, "oob.url") || strings.Contains(low, "oob.host") {
+		if strings.Contains(low, "oob.http") || strings.Contains(low, "oob.url") || strings.Contains(low, "oob.host") ||
+			strings.Contains(low, "oob.protocolhttp") {
 			useHTTP = true
 		}
 	}

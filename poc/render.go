@@ -75,6 +75,39 @@ type state struct {
 	neutralRules []string
 	// suppressed records matches that were graded away, bounded by maxSuppressed.
 	suppressed []string
+	// oobConsulted records that the template asked whether a callback arrived. It is a
+	// question the executor cannot answer at this moment, not a false, and it is what
+	// turns a no-hit into an inconclusive with the pending reason. See applyOOB.
+	oobConsulted bool
+}
+
+// applyOOB gives a template the callback namespace, before set and payloads run,
+// because a corpus template puts the token in either place. base is the callback URL
+// an allocation handed out and already carries its token; the recorder binds a
+// callback to the exchange that carried it by finding that URL's token in the request,
+// so nothing here has to know the token separately.
+//
+// Only the HTTP channel is named. A DNS callback needs a hostname this build has no
+// suffix for, and gate() refuses a template that references one before it is rendered,
+// so a payload never receives an unrendered placeholder. ProtocolHTTP is seeded
+// because the corpus writes the check as oobCheck(oob.ProtocolHTTP, 3): an argument
+// that does not resolve would fail the expression before the function is ever called,
+// and the run would report a negative for a check that was never made.
+//
+// oobCheck consults rather than answers. The callback may still be in flight while the
+// expression is evaluated, and the executor cannot wait for it: the wait belongs to the
+// agent, across tool calls, not to a template's timeout. So the check records that it
+// was asked and returns false. That false is not "the callback did not arrive" —
+// nothing at this point can know whether it did.
+func (s *state) applyOOB(base string) {
+	if base == "" {
+		return
+	}
+	s.vars["oob"] = map[string]any{"HTTP": base, "ProtocolHTTP": "http"}
+	s.vars["oobCheck"] = func(args ...any) (any, error) {
+		s.oobConsulted = true
+		return false, nil
+	}
 }
 
 // newState builds the namespace every template may assume before its first set

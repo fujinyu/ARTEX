@@ -77,6 +77,17 @@ const (
 	ReasonNoUDPEgress        = "no-udp-egress"
 	ReasonBudget             = "budget"
 	ReasonUnclassified       = "unclassified"
+	// ReasonOOBPending marks an inconclusive result whose verdict depends on a
+	// callback that has not arrived yet. It is not a skip and not a negative: the
+	// request went out, the token is in it, and the answer is waiting on another
+	// system. Reading it as "not vulnerable" is the failure this code exists to
+	// prevent.
+	ReasonOOBPending = "oob-pending"
+	// ReasonOOBDNSUnsupported is the other half of the out-of-band vocabulary. A reader
+	// who passed -oob and still sees skips must be able to tell "the collector is not
+	// wired" from "this callback can never arrive on a collector that speaks HTTP", or
+	// the second reads as a mistake in the command line worth retrying.
+	ReasonOOBDNSUnsupported = "oob-dns-unsupported"
 )
 
 // Target is one web or service endpoint a template is evaluated against.
@@ -213,6 +224,25 @@ type Options struct {
 	// opens a socket without it, which is what makes "no egress policy, no traffic"
 	// checkable by reading the caller rather than the code.
 	Dial wire.DialContext
+	// DialRecorded is the route for HTTP-shaped exchanges when the caller can promise
+	// the exchange will be recorded rather than merely delivered. It is optional, and
+	// unset means every exchange goes out through Dial. A raw or step-script request
+	// still uses Dial: see dialFor.
+	//
+	// The promise is the point. A callback is attributed to the outgoing exchange that
+	// carried its token, and an exchange the recorder never saw has no identity to be
+	// attributed to, so a template that depends on one would report a pending nothing
+	// can ever close. A caller that cannot make the promise leaves this empty and the
+	// templates stay skipped at the gate.
+	DialRecorded wire.DialContext
+	// OOBURL is the callback URL an out-of-band template may put in its request, token
+	// included. Empty means there is no collector, and every template needing a
+	// callback is skipped with oob-required.
+	//
+	// Setting it is the caller's statement that the exchange carrying it will be
+	// recorded, so a caller that hands out a callback URL must also set DialRecorded or
+	// the gate refuses the template anyway.
+	OOBURL string
 	// Manifest supplies each template's class. A nil Manifest fails closed: only
 	// templates with an entry may run.
 	Manifest *Manifest
@@ -226,6 +256,26 @@ type Options struct {
 	// RunID ties reported results to one invocation, for the reader to correlate the
 	// evidence directory with the hit file.
 	RunID string
+}
+
+// dialFor picks the route of one rendered request. The recorded leg carries every
+// exchange whose bytes are HTTP-shaped, because that is the only shape the recorder
+// turns into an exchange, and a callback is attributed to an exchange rather than to a
+// connection. The step-script shapes go out on Dial whatever else is configured: a
+// tunnel for them is bytes the recorder cannot name, so promising a record there would
+// be the same broken claim the gate refuses for a missing collector.
+func (o *Options) dialFor(req *SendRequest) wire.DialContext {
+	if o.DialRecorded == nil {
+		return o.Dial
+	}
+	switch req.Type {
+	case "raw", "tcp", "ssl", "udp":
+		return o.Dial
+	}
+	if len(req.RawWire) > 0 {
+		return o.Dial
+	}
+	return o.DialRecorded
 }
 
 // gate decides whether a template may send. It reports the recorded class the decision
@@ -250,9 +300,21 @@ func (o *Options) gate(p *Poc) (Class, string) {
 	// needs-oob is read independently of the class. Six templates that carry an OOB
 	// dependency are classed write or brute by precedence, and unlocking those with
 	// -allow-exploit would pay a permanent side effect for a verification that can
-	// never arrive, because this round has no callback platform wired up.
+	// never arrive.
 	if entry.Facts.NeedsOOB || p.RequiresOOB {
-		return entry.Class, ReasonOOBRequired
+		if o.OOBURL == "" || o.DialRecorded == nil {
+			// Either half of the promise is missing: no collector to receive the
+			// callback, or no route that leaves an exchange the collector could tie it
+			// to. Both mean the same thing to a reader, which is why both skip.
+			return entry.Class, ReasonOOBRequired
+		}
+		if _, useDNS := p.OOBRefs(); useDNS {
+			// The collector answers HTTP. A template that names the DNS channel has no
+			// hostname to be given, so its payload would go out carrying a literal
+			// placeholder, and its verdict could never close. Skipping is the honest
+			// answer; a DNS suffix would have to be configured for it to mean anything.
+			return entry.Class, ReasonOOBDNSUnsupported
+		}
 	}
 	switch entry.Class {
 	case ClassBrute:
@@ -378,6 +440,10 @@ func RunOne(ctx context.Context, p *Poc, t Target, opt Options) Result {
 func execute(ctx context.Context, p *Poc, t Target, class Class, opt Options) Result {
 	st := newState(t)
 	st.class = class
+	// The callback namespace goes in before set and payloads, because the corpus puts
+	// the token in either place. It is a no-op when there is no collector, which the
+	// gate already turned into a skip for any template that needs one.
+	st.applyOOB(opt.OOBURL)
 	st.applyVars(p.Set)
 	st.applyVars(p.Payloads)
 
@@ -448,6 +514,15 @@ func execute(ctx context.Context, p *Poc, t Target, class Class, opt Options) Re
 }
 
 func finish(res Result, st *state, keepEvidence bool) Result {
+	// A template that asked whether a callback arrived has not answered anything yet.
+	// oobCheck records the question and returns false because the executor cannot wait
+	// across tool calls for an answer that belongs to another system, so the false is
+	// not evidence of absence. Reporting no-hit here would file a clean result for a
+	// blind check whose request is still in flight.
+	if res.Verdict == VerdictNoHit && st.oobConsulted {
+		res.Verdict = VerdictInconclusive
+		res.Reason = ReasonOOBPending
+	}
 	res.Results = st.extracted
 	res.Errors = st.errs
 	res.Suppressed = st.suppressed
@@ -469,7 +544,8 @@ func (s *state) runRule(ctx context.Context, rule Rule, t Target, opt Options, r
 	}
 	res.Transport = req.Type
 	sctx, cancel := context.WithTimeout(ctx, PerRequestTimeout)
-	out, err := opt.Send(sctx, *req, opt.Dial)
+	dial := opt.dialFor(req)
+	out, err := opt.Send(sctx, *req, dial)
 	cancel()
 	if err != nil {
 		s.record(req, nil)
