@@ -80,13 +80,17 @@ func TestAssessmentEnrichmentUserAgent(t *testing.T) {
 				target = outside
 			}
 			e.doHTTP(ctx, target.URL+tc.path)
-			select {
-			case got := <-received:
-				if want := (observation{tc.path, tc.want}); got != want {
-					t.Errorf("observed %v, want %v", got, want)
+			// The probe issues a second, separately gated request for the site
+			// icon. The assessment identity has to tag both, not only the page.
+			for _, wantPath := range []string{tc.path, "/favicon.ico"} {
+				select {
+				case got := <-received:
+					if want := (observation{wantPath, tc.want}); got != want {
+						t.Errorf("observed %v, want %v", got, want)
+					}
+				default:
+					t.Fatalf("local server received no request for %s", wantPath)
 				}
-			default:
-				t.Fatal("local server received no request")
 			}
 			if len(received) != 0 {
 				t.Fatalf("unexpected additional requests: %d", len(received))

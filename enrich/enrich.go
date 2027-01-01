@@ -554,6 +554,7 @@ func (e *Engine) doHTTP(ctx context.Context, rawURL string) {
 	}
 	intercept.ApplyAssessmentUserAgent(req)
 	client := e.client
+	var gate func(context.Context, string) error
 	if e.sandboxPolicy != nil {
 		if policy := e.sandboxPolicy(ctx); policy != nil {
 			if err := policy.CheckURL(ctx, rawURL); err != nil {
@@ -561,6 +562,7 @@ func (e *Engine) doHTTP(ctx context.Context, rawURL string) {
 				return
 			}
 			client = sandboxClient(policy)
+			gate = policy.CheckURL
 		}
 	}
 	resp, err := client.Do(req)
@@ -570,7 +572,9 @@ func (e *Engine) doHTTP(ctx context.Context, rawURL string) {
 	defer resp.Body.Close()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxProbeBody))
 	statusCode := resp.StatusCode
-	title := extractTitle(declaredToUTF8(body, resp.Header.Get("Content-Type")))
+	decoded := declaredToUTF8(body, resp.Header.Get("Content-Type"))
+	title := extractTitle(decoded)
+	fp := collectFingerprints(ctx, client, gate, rawURL, resp, decoded, title)
 	if e.as == nil {
 		return
 	}
@@ -579,6 +583,8 @@ func (e *Engine) doHTTP(ctx context.Context, rawURL string) {
 		StatusCode:      &statusCode,
 		ContentLength:   probedLength(resp.ContentLength, len(body), readErr),
 		PageTitle:       title,
+		Technologies:    fp.technologies,
+		FaviconMMH3:     fp.faviconMMH3,
 		IP:              attributionIPFromContext(ctx),
 		TaskID:          taskIDFromContext(ctx),
 		ObservationOnly: true,

@@ -39,6 +39,10 @@ COPY internal/clihelp/ ./internal/clihelp/
 COPY android/ ./android/
 COPY cmd/artex-exec-wrap/ ./cmd/artex-exec-wrap/
 COPY cmd/artex-nmap/ ./cmd/artex-nmap/
+# Service fingerprinting core (cmd/artex-fingerprint). The worker image gets the
+# port/service prober only; the web-technology rule corpus lives panel-side.
+COPY fingerprint/ ./fingerprint/
+COPY cmd/artex-fingerprint/ ./cmd/artex-fingerprint/
 COPY cmd/artex-adb-relay/ ./cmd/artex-adb-relay/
 COPY cmd/artex-adb-broker/ ./cmd/artex-adb-broker/
 COPY cmd/artex-adb/ ./cmd/artex-adb/
@@ -54,11 +58,12 @@ RUN set -eu; \
     esac; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-exec-wrap ./cmd/artex-exec-wrap; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-nmap ./cmd/artex-nmap; \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-fingerprint ./cmd/artex-fingerprint; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-adb-relay ./cmd/artex-adb-relay; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-adb-broker ./cmd/artex-adb-broker; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/adb ./cmd/artex-adb; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-android-surface ./cmd/artex-android-surface; \
-    for bin in /out/artex-exec-wrap /out/artex-nmap /out/artex-adb-relay /out/artex-adb-broker /out/adb /out/artex-android-surface; do \
+    for bin in /out/artex-exec-wrap /out/artex-nmap /out/artex-fingerprint /out/artex-adb-relay /out/artex-adb-broker /out/adb /out/artex-android-surface; do \
       go version -m "$bin" | grep -q "GOARCH=${TARGETARCH}"; \
     done
 
@@ -138,6 +143,12 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap
 COPY --from=wrap-build /out/artex-nmap /usr/local/bin/nmap
 RUN chmod 0755 /usr/local/bin/nmap
 
+# Service fingerprinting over the same task-proxy CONNECT (cmd/artex-fingerprint).
+# Installed under its own name, not as a substitute for the real nmap: it identifies
+# services on ports nmap already found, and sends no payload unless asked.
+COPY --from=wrap-build /out/artex-fingerprint /usr/local/bin/artex-fingerprint
+RUN chmod 0755 /usr/local/bin/artex-fingerprint
+
 # Worker-side ADB relay: SOCKS5 CONNECT through the task egress proxy (cmd/artex-adb-relay).
 COPY --from=wrap-build /out/artex-adb-relay /usr/local/bin/artex-adb-relay
 RUN chmod 0755 /usr/local/bin/artex-adb-relay
@@ -165,6 +176,7 @@ RUN set -eu; \
     for bin in \
       /usr/local/bin/artex-exec-wrap \
       /usr/local/bin/nmap \
+      /usr/local/bin/artex-fingerprint \
       /usr/local/bin/artex-adb-relay \
       /usr/local/bin/artex-adb-broker \
       /usr/local/bin/adb \

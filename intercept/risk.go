@@ -63,8 +63,8 @@ var shellSignals = []riskSignal{
 		`\bcurl\b[^;&|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload-file)(\s|=|$)|\bscp\b|\brsync\b[^;&|]*\s\S+:|\bnc\b|\bncat\b|\bsocat\b`),
 	reSignal("reverse shell pattern (/dev/tcp, nc -e)", 60,
 		`/dev/tcp/|\b(nc|ncat)\b[^;&|]*\s-e(\s|$)`),
-	reSignal("network scanner (nmap, nuclei, sqlmap, ffuf, hydra, masscan, dalfox)", 30,
-		`\b(nmap|nuclei|sqlmap|ffuf|hydra|masscan|dalfox)\b`),
+	reSignal("network scanner (nmap, artex-fingerprint, nuclei, sqlmap, ffuf, hydra, masscan, dalfox)", 30,
+		`\b(nmap|artex-fingerprint|nuclei|sqlmap|ffuf|hydra|masscan|dalfox)\b`),
 	{"writes files (redirection or tee)", 15, writesFile},
 }
 

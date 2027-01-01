@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="artex-fingerprint" args="artex-fingerprint -active -oX fingerprint.xml 203.0.113.10:80,81,443,9999 app.example.com:22 198.51.100.20:80" version="task-proxy-probe">
+ <scaninfo type="service-probe" protocol="tcp"></scaninfo>
+ <host>
+  <status state="up" reason="proxy-connect"></status>
+  <address addr="203.0.113.10" addrtype="ipv4"></address>
+  <hostnames></hostnames>
+  <ports>
+   <port protocol="tcp" portid="80">
+    <state state="open" reason="proxy-connect"></state>
+    <service name="http" product="nginx" version="1.18.0" method="probed" conf="10"></service>
+   </port>
+   <port protocol="tcp" portid="81">
+    <state state="closed" reason="conn-refused"></state>
+   </port>
+   <port protocol="tcp" portid="443">
+    <state state="open" reason="proxy-connect"></state>
+    <service name="http" product="nginx" version="1.25.3" tunnel="ssl" method="probed" conf="10"></service>
+   </port>
+   <port protocol="tcp" portid="9999">
+    <state state="inconclusive" reason="proxy-denied"></state>
+   </port>
+  </ports>
+ </host>
+ <host>
+  <status state="up" reason="proxy-connect"></status>
+  <hostnames>
+   <hostname name="app.example.com" type="user"></hostname>
+  </hostnames>
+  <ports>
+   <port protocol="tcp" portid="22">
+    <state state="open" reason="proxy-connect"></state>
+    <service name="ssh" product="OpenSSH" version="8.9p1" method="probed" conf="10"></service>
+   </port>
+  </ports>
+ </host>
+ <host>
+  <status state="unknown" reason="no-port-reached"></status>
+  <address addr="198.51.100.20" addrtype="ipv4"></address>
+  <hostnames></hostnames>
+  <ports>
+   <port protocol="tcp" portid="80">
+    <state state="inconclusive" reason="proxy-denied"></state>
+   </port>
+  </ports>
+ </host>
+</nmaprun>

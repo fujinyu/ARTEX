@@ -255,13 +255,33 @@ a run that the timeout of its call ends first: a Bash call without `timeout_ms`
 stops after 2 minutes.
 Version detection (`-sV`), default scripts (`-sC`) and other
 script options (`--script`) are not supported and are refused with the list of
-supported options; OS detection (`-O`) and `-A` are refused as raw-packet
+supported options (`-sV` on a known port list is what `artex-fingerprint` does); OS detection (`-O`) and `-A` are refused as raw-packet
 modes. Results of the stock `/usr/bin/nmap` in the worker, `filtered` or
 `net-unreach`, are inconclusive, not evidence that a port is closed or
 filtered. Without `-p` it scans
 the 1000 most frequent ports of nmap's services file. The proxy resolves a host
 name target, so the `-oX` output of such a scan has no address and
 `ingest_scan_output` skips it: scan the address to ingest the result.
+
+Service and version identification on ports a connect scan already found is
+[cmd/artex-fingerprint](../cmd/artex-fingerprint), installed as
+`/usr/local/bin/artex-fingerprint`. It makes one SOCKS5 CONNECT through the same
+task proxy per endpoint, so the proxy's scope, never-list and audit log decide
+every connection, and it writes nmap-compatible XML for `ingest_scan_output` with
+`format=nmap-xml`. Its `scanner` attribute is `artex-fingerprint`, so its output
+is never mistaken for an nmap result. Ports are required on the command line:
+this is not a port scanner, and a default top-ports sweep is exactly what the
+scope gate should not have to absorb. The default is passive — it reads whatever
+the service sends first, then tries a TLS handshake and an HTTP request, and
+writes nothing else. `-active` additionally sends per-protocol command probes.
+Those are read-only handshakes, but several of them create server-side state on
+the target (a session row, a bound connection), so they stay off unless asked for.
+A port the proxy refuses to carry is `inconclusive`, never `closed` or `filtered`,
+and a host whose every port was denied is `status=unknown`, so ingestion claims
+nothing about it. Work is bounded to 256 endpoints, 8 in flight, 4 seconds per
+endpoint and 4 minutes per run; a run that reaches the limit names the ports it
+never probed. Unlike the connect scan, it keeps a host name target in the output,
+so such a result ingests under the name the operator scanned.
 
 In required mode, a finding retest gets its own worker, egress proxy and
 workspace at `tasks/retest-<conversation-id>`. Bash and the confined file tools

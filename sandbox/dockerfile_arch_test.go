@@ -23,6 +23,7 @@ func TestSandboxImagesFailClosedOnArchitectureMismatch(t *testing.T) {
 		{"Dockerfile.worker", []string{
 			"/usr/local/bin/artex-exec-wrap",
 			"/usr/local/bin/nmap",
+			"/usr/local/bin/artex-fingerprint",
 			"/usr/local/bin/artex-adb-relay",
 			"/usr/local/bin/artex-adb-broker",
 			"/usr/local/bin/adb",
