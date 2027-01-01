@@ -54,6 +54,12 @@ type Planner struct {
 	// with a per-run data envelope (field=lessons) and appends it after the
 	// rendered system prompt. The server renders the text from outcome records.
 	lessonsBlock string
+	// projectDocs resolves the operator project-document block for the task. Read
+	// per planning round, like the other resolvers. nil = off (no block appended).
+	projectDocs func() string
+	// projectDocReader backs the read_project_doc tool for this planner. nil = the
+	// tool reports it is disabled.
+	projectDocReader ProjectDocReader
 
 	// egressDenials reports the hosts the sandbox egress proxy refused (nil = off).
 	egressDenials func(taskID int64) []EgressDeniedHost
@@ -166,6 +172,24 @@ func (p *Planner) SetConstraintInject(fn func() bool) { p.injectConstraints = fn
 // frames it as data. The server renders it from outcome records; it is never
 // editable through the prompt UI.
 func (p *Planner) SetLessonsBlock(block string) { p.lessonsBlock = block }
+
+// SetProjectDocs wires a resolver producing the operator project-document
+// context block for this task. Read every planning round so an upload takes
+// effect without rebuilding the agent. nil = off.
+func (p *Planner) SetProjectDocs(fn func() string) { p.projectDocs = fn }
+
+// SetProjectDocReader wires the host store behind read_project_doc. nil leaves
+// the tool reporting it is disabled.
+func (p *Planner) SetProjectDocReader(r ProjectDocReader) { p.projectDocReader = r }
+
+// resolveProjectDocs reads the project-document block. Best-effort: a store
+// failure yields an empty block instead of blocking a planning round.
+func (p *Planner) resolveProjectDocs() string {
+	if p.projectDocs == nil {
+		return ""
+	}
+	return projectDocsBlock(p.projectDocs())
+}
 
 // wantConstraints reports whether constraint injection is enabled (default yes).
 func (p *Planner) wantConstraints() bool { return p.injectConstraints == nil || p.injectConstraints() }
@@ -852,6 +876,7 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 		tsx.SetAssetStore(as, as.Companies())
 	}
 	tsx.SetTaskID(taskID)
+	tsx.SetProjectDocReader(p.projectDocReader) // read_project_doc over the task's uploaded documents
 	tsx.SetProxy(p.proxyAddr, p.proxyCACert)
 	tsx.SetStatefulGuard(intercept.StatefulGuardFromContext(ctx))
 	tsx.SetCoverageEnabled(coverageOn(as, taskID))
@@ -920,6 +945,9 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 		constraints = constraintBlock(ts)
 		sysBody += constraints // inject the operation constraints (if any) into the system prompt, bounding exploration
 	}
+	// Operator project documents (authorization, scope, scoring rules) close the
+	// system tail. Task-stable across rounds, so the prompt cache is preserved.
+	sysBody += p.resolveProjectDocs()
 	system, boundary := deferredSystem(sysBody, def)
 	if lessons := frameLessonsBlock(p.lessonsBlock); lessons != "" {
 		system = append(system, strings.TrimPrefix(lessons, "\n\n"))

@@ -173,6 +173,8 @@ type ToolSet struct {
 	taskTrafficChecker func(ctx context.Context, taskID int64, trafficID string) (bool, error)
 	as                 *db.AssetStore   // asset store (optional; nil = asset tools not available)
 	cs                 *db.CompanyStore // company store (optional)
+	// projectDocs backs read_project_doc. nil = the tool reports it is disabled.
+	projectDocs        ProjectDocReader
 	ts                 *db.ExplorationStore
 	statefulGuard      *intercept.StatefulTargetGuard
 	strictGateConstant *bool
@@ -4518,6 +4520,9 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// list_untested_assets: query untested assets in this task's scope on demand
 		// (by type + paginated), and decide on supplementary testing yourself.
 		t.listUntestedAssets(),
+		// read_project_doc: full text of an operator-uploaded project document whose
+		// block in the system prompt was truncated.
+		t.readProjectDocTool(),
 	}
 }
 

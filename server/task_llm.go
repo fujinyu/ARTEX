@@ -908,6 +908,14 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	}
 	wk.SetWebSearch(s.webSearchFor("worker"))
 	wk.SetConstraintInject(s.constraintInjectWorker) // operation-constraint injection into the worker (configurable, on by default)
+	// Operator project documents (authorization, scope, scoring rules) close the
+	// worker's dynamic system tail; a store failure leaves the block unset.
+	if taskNum, err := parseTaskID(t.ID); err == nil {
+		if block, err := s.m.pg.ProjectDocsContextBlock(taskNum, db.ProjectDocsContextLimit); err == nil {
+			wk.SetProjectDocsBlock(block)
+		}
+	}
+	wk.SetProjectDocReader(s.m.pg) // read_project_doc reaches the full text of an uploaded document
 	pl := agent.NewPlanner(plannerRuntime, "task-router", s.m.dir, tx, plannerRuntime.CompactionWindow(), s.agentMaxTurns("planner"))
 	// The planner's run budget bounds one planning round the same way the worker's
 	// bounds one intent: Planner.Plan turns it into MaxDuration (plus the round
@@ -929,6 +937,17 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	pl.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	pl.SetWebSearch(s.webSearchFor("planner"))
 	pl.SetConstraintInject(s.constraintInjectPlanner) // operation-constraint injection into the planner (configurable, on by default)
+	// Read per planning round so a document uploaded mid-task reaches the next one.
+	if taskNum, err := parseTaskID(t.ID); err == nil {
+		pl.SetProjectDocs(func() string {
+			block, err := s.m.pg.ProjectDocsContextBlock(taskNum, db.ProjectDocsContextLimit)
+			if err != nil {
+				return "" // best-effort: missing docs must not block a planning round
+			}
+			return block
+		})
+	}
+	pl.SetProjectDocReader(s.m.pg) // read_project_doc reaches the full text of an uploaded document
 	// cold-digest §7: background compaction of cold nodes. This per-task planner set
 	// (agentsForTask) is exactly what the engine actually drives through the authoritative
 	// resolver, so the Compactor must hook in here. The planner provider goes through task routing (§4: same model as the agent, resolved with the task's LLM chain); compaction uses Complete to generate the body in one shot.

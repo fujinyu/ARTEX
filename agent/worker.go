@@ -120,6 +120,13 @@ type Worker struct {
 	// it with a per-run data envelope (field=lessons) and appends it after the
 	// rendered system prompt. The server renders the text from outcome records.
 	lessonsBlock string
+	// projectDocsBlockRaw is the operator project-document context block. Empty =
+	// off. Execute() frames it as untrusted data in the dynamic system tail. The
+	// server renders it from the task's uploaded documents.
+	projectDocsBlockRaw string
+	// projectDocReader backs the read_project_doc tool. nil = the tool reports it
+	// is disabled.
+	projectDocReader ProjectDocReader
 }
 
 // WorkerSessionID returns the stable transcript key used by a worker intent.
@@ -177,6 +184,16 @@ func (w *Worker) SetConstraintInject(fn func() bool) { w.injectConstraints = fn 
 // frames it as data. The server renders it from outcome records; it is never
 // editable through the prompt UI.
 func (w *Worker) SetLessonsBlock(block string) { w.lessonsBlock = block }
+
+// SetProjectDocsBlock sets the raw operator project-document block. Empty
+// disables it. Execute() frames it as untrusted data in the system tail. The
+// server renders it from the task's uploaded documents; it is never editable
+// through the prompt UI.
+func (w *Worker) SetProjectDocsBlock(block string) { w.projectDocsBlockRaw = block }
+
+// SetProjectDocReader wires the host store behind read_project_doc. nil leaves
+// the tool reporting it is disabled.
+func (w *Worker) SetProjectDocReader(r ProjectDocReader) { w.projectDocReader = r }
 
 // wantConstraints reports whether constraint injection is enabled (default yes).
 func (w *Worker) wantConstraints() bool { return w.injectConstraints == nil || w.injectConstraints() }
@@ -809,6 +826,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	tsx.SetTriageClient(w.triage)
 	tsx.SetTaskID(taskID)
+	tsx.SetProjectDocReader(w.projectDocReader) // read_project_doc over the task's uploaded documents
 	tsx.SetProxy(w.proxyAddr, w.proxyCACert)
 	tsx.SetStatefulGuard(intercept.StatefulGuardFromContext(ctx))
 	coverageEnabled := coverageOn(as, taskID)
@@ -893,6 +911,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	staticPart += workerSearchNotice(staticPart, tools)
 	dynamicTail += toolAvailabilityBlock(ctx)
 	dynamicTail += frameLessonsBlock(w.lessonsBlock)
+	dynamicTail += projectDocsBlock(w.projectDocsBlockRaw)
 	if w.wantConstraints() {
 		dynamicTail += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution
 	}
