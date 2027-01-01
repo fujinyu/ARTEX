@@ -9,11 +9,11 @@
 // net.Dial errors flatten both cases into one string, so this package returns a
 // ReplyError that callers can classify.
 //
-// The protocol behaviour mirrors what cmd/artex-fingerprint has already run in
-// production, deliberately without touching that tool. The duplication is the
-// cheaper of the two risks: rewriting a shipped scanner to depend on a new
-// package in the same change that adds a second consumer puts an untested edit on
-// the critical path of a working tool.
+// Two worker-side tools dial through here: cmd/artex-fingerprint and
+// cmd/artex-poc. The reply-code table above is the reason it is shared rather
+// than restated. It is the only thing that keeps a proxy scope denial from being
+// reported as a closed port, and a second copy of it drifts silently: nothing
+// fails, a scanner just starts answering a different question.
 package socksconn
 
 import (

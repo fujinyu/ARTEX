@@ -27,16 +27,13 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
@@ -48,6 +45,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/fingerprint"
+	"github.com/Autumn-27/artex/internal/socksconn"
 )
 
 const (
@@ -68,7 +66,7 @@ const (
 	// would not carry is not evidence of a firewall.
 	stateUnknown    = "inconclusive"
 	reasonConnected = "proxy-connect"
-	reasonRefused   = "conn-refused"
+	reasonRefused   = socksconn.ReasonRefused
 )
 
 const supportedHelp = "Supported: -oX <file>, -active, -v, and targets as host:ports where ports is a comma list of N or A-B. Ports are required: run nmap first to find open ones."
@@ -119,11 +117,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		fmt.Fprintf(stderr, "artex-fingerprint: %v\nNothing was probed.\n", err)
 		return 1
 	}
-	proxy, err := proxyAddr(getenv)
+	proxy, err := socksconn.FromEnv(getenv)
 	if err != nil {
 		fmt.Fprintf(stderr, "artex-fingerprint: %v\nNothing was probed: every connection must go through the task proxy.\n", err)
 		return 1
 	}
+	proxy.Timeout = endpointTimeout
 	results, cutOff := scan(ctx, proxy, opts)
 	if opts.xmlPath != "" {
 		if err := os.WriteFile(opts.xmlPath, renderXML(opts, results), 0o600); err != nil {
@@ -278,7 +277,7 @@ type job struct {
 	port int
 }
 
-func scan(parent context.Context, proxy string, o *options) ([]verdict, string) {
+func scan(parent context.Context, proxy *socksconn.Dialer, o *options) ([]verdict, string) {
 	ctx, cancel := context.WithTimeout(parent, runBudget)
 	defer cancel()
 	var jobs []job
@@ -324,14 +323,14 @@ func scan(parent context.Context, proxy string, o *options) ([]verdict, string) 
 // probeOne fingerprints one port. Each port gets its own dialer and prober: the
 // dialer records how the first connection ended, which is what decides the port
 // state, and that record must not be shared across ports.
-func probeOne(ctx context.Context, proxy, host string, port int, active bool) verdict {
-	d := &endpointDialer{proxy: proxy}
+func probeOne(ctx context.Context, proxy *socksconn.Dialer, host string, port int, active bool) verdict {
+	d := &endpointDialer{dial: proxy}
 	pctx, cancel := context.WithTimeout(ctx, endpointTimeout)
 	defer cancel()
 	res := fingerprint.New(d, fingerprint.Options{DisableActive: !active}).Probe(pctx, host, port)
 	v := verdict{host: host, port: port, res: res, connected: d.connected, refused: d.refused, reason: d.reason}
 	if !v.connected && !v.refused && v.reason == "" {
-		v.reason = "proxy-unreachable"
+		v.reason = socksconn.ReasonProxyUnreachable
 	}
 	return v
 }
@@ -340,31 +339,27 @@ func probeOne(ctx context.Context, proxy, host string, port int, active bool) ve
 // SOCKS5 CONNECT through the task proxy
 // ---------------------------------------------------------------------------
 
-// endpointDialer dials one target through the task proxy and remembers how the
-// first attempt ended. It is used from exactly one goroutine, so it needs no
-// locking. A successful dial is never forgotten: once one connection landed, the
-// port is open regardless of what a later probe attempt did.
+// endpointDialer wraps the shared task-proxy dialer and remembers how the first
+// attempt ended. It is used from exactly one goroutine, so it needs no locking.
+// A successful dial is never forgotten: once one connection landed, the port is
+// open regardless of what a later probe attempt did.
 type endpointDialer struct {
-	proxy     string
+	dial      *socksconn.Dialer
 	connected bool
 	refused   bool
 	reason    string
 }
 
-// socksReplyError carries the RFC 1928 reply code, the only place a scope
-// decision is distinguishable from a target failure.
-type socksReplyError struct{ code byte }
-
-func (e *socksReplyError) Error() string {
-	return fmt.Sprintf("task proxy returned SOCKS5 reply 0x%02x", e.code)
-}
-
 func (d *endpointDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	conn, err := d.dial(ctx, addr)
+	conn, err := d.dial.DialContext(ctx, network, addr)
 	d.note(err)
 	return conn, err
 }
 
+// note folds a dial outcome into the record. What a proxy proved is never
+// un-proved by a later attempt: a refusal the target actually sent stays, even if
+// a subsequent connection is denied on policy grounds, because the first answer
+// was real evidence about the port and the second says nothing about it.
 func (d *endpointDialer) note(err error) {
 	if err == nil {
 		d.connected, d.refused, d.reason = true, false, ""
@@ -373,164 +368,15 @@ func (d *endpointDialer) note(err error) {
 	if d.connected {
 		return
 	}
-	var denied *socksReplyError
-	if !errors.As(err, &denied) {
-		if d.reason == "" {
-			d.reason = "proxy-unreachable"
-		}
+	var reply *socksconn.ReplyError
+	if errors.As(err, &reply) {
+		d.reason = socksconn.Reason(err)
+		d.refused = d.refused || socksconn.Refused(err)
 		return
 	}
-	switch denied.code {
-	case 0x02:
-		d.reason = "proxy-denied"
-	case 0x03:
-		d.reason = "net-unreach"
-	case 0x04:
-		d.reason = "host-unreach"
-	case 0x05:
-		d.refused, d.reason = true, reasonRefused
-	case 0x06:
-		d.reason = "proxy-timeout"
-	default:
-		d.reason = "proxy-failure"
+	if d.reason == "" {
+		d.reason = socksconn.Reason(err)
 	}
-}
-
-var proxyDialer = &net.Dialer{Timeout: endpointTimeout, KeepAlive: 30 * time.Second}
-
-func (d *endpointDialer) dial(ctx context.Context, addr string) (net.Conn, error) {
-	host, portStr, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, fmt.Errorf("fingerprint target %q is not host:port: %w", addr, err)
-	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port < 1 || port > 65535 {
-		return nil, fmt.Errorf("fingerprint target %q has a bad port", addr)
-	}
-	c, err := proxyDialer.DialContext(ctx, "tcp", d.proxy)
-	if err != nil {
-		return nil, fmt.Errorf("task proxy %s unreachable: %w", d.proxy, err)
-	}
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = c.SetDeadline(deadline)
-	} else {
-		_ = c.SetDeadline(time.Now().Add(endpointTimeout))
-	}
-	br := bufio.NewReader(c)
-	if err := socksHandshake(br, c); err != nil {
-		_ = c.Close()
-		return nil, err
-	}
-	req, err := socksConnectRequest(host, port)
-	if err != nil {
-		_ = c.Close()
-		return nil, err
-	}
-	if _, err := c.Write(req); err != nil {
-		_ = c.Close()
-		return nil, fmt.Errorf("task proxy connect: %w", err)
-	}
-	var head [4]byte
-	if _, err := io.ReadFull(br, head[:]); err != nil {
-		_ = c.Close()
-		return nil, fmt.Errorf("task proxy connect: %w", err)
-	}
-	if head[0] != 0x05 {
-		_ = c.Close()
-		return nil, fmt.Errorf("task proxy sent an invalid reply (version %d)", head[0])
-	}
-	if err := skipSocksBoundedAddress(br, head[3]); err != nil {
-		_ = c.Close()
-		return nil, fmt.Errorf("task proxy connect: %w", err)
-	}
-	_ = c.SetDeadline(time.Time{})
-	if head[1] != 0x00 {
-		_ = c.Close()
-		return nil, &socksReplyError{code: head[1]}
-	}
-	return c, nil
-}
-
-func socksHandshake(br *bufio.Reader, c net.Conn) error {
-	if _, err := c.Write([]byte{0x05, 0x01, 0x00}); err != nil {
-		return fmt.Errorf("task proxy greeting: %w", err)
-	}
-	var hello [2]byte
-	if _, err := io.ReadFull(br, hello[:]); err != nil {
-		return fmt.Errorf("task proxy greeting: %w", err)
-	}
-	if hello[0] != 0x05 || hello[1] != 0x00 {
-		return fmt.Errorf("task proxy rejected the no-auth handshake (version %d, method %d)", hello[0], hello[1])
-	}
-	return nil
-}
-
-// socksConnectRequest sends the host to the proxy rather than resolving it here:
-// the proxy is the component that names targets in the scope and the audit log,
-// so resolving locally would both bypass that and let a rebinding answer through.
-func socksConnectRequest(host string, port int) ([]byte, error) {
-	if ip, err := netip.ParseAddr(host); err == nil {
-		var atyp byte
-		switch {
-		case ip.Is4():
-			atyp = 0x01
-		case ip.Is6():
-			atyp = 0x04
-		default:
-			return nil, fmt.Errorf("address %s has no proxy-routable form", host)
-		}
-		out := []byte{0x05, 0x01, 0x00, atyp}
-		out = append(out, ip.AsSlice()...)
-		return binary.BigEndian.AppendUint16(out, uint16(port)), nil
-	}
-	if len(host) > 255 {
-		return nil, fmt.Errorf("host name %q is too long for the proxy protocol", host)
-	}
-	out := []byte{0x05, 0x01, 0x00, 0x03, byte(len(host))}
-	out = append(out, host...)
-	return binary.BigEndian.AppendUint16(out, uint16(port)), nil
-}
-
-func skipSocksBoundedAddress(br *bufio.Reader, atyp byte) error {
-	switch atyp {
-	case 0x01:
-		_, err := br.Discard(4 + 2)
-		return err
-	case 0x03:
-		l, err := br.ReadByte()
-		if err != nil {
-			return err
-		}
-		_, err = br.Discard(int(l) + 2)
-		return err
-	case 0x04:
-		_, err := br.Discard(16 + 2)
-		return err
-	default:
-		return fmt.Errorf("unknown address type %d", atyp)
-	}
-}
-
-func proxyAddr(getenv func(string) string) (string, error) {
-	raw := strings.TrimSpace(getenv("ALL_PROXY"))
-	if raw == "" {
-		raw = strings.TrimSpace(getenv("all_proxy"))
-	}
-	if raw == "" {
-		return "", errors.New("ALL_PROXY is not set")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" {
-		return "", errors.New("ALL_PROXY is not a socks5h://host:port address")
-	}
-	if s := strings.ToLower(u.Scheme); s != "socks5h" && s != "socks5" {
-		return "", fmt.Errorf("ALL_PROXY scheme %q is not socks5h", u.Scheme)
-	}
-	port := u.Port()
-	if port == "" {
-		port = "1080"
-	}
-	return net.JoinHostPort(u.Hostname(), port), nil
 }
 
 // ---------------------------------------------------------------------------

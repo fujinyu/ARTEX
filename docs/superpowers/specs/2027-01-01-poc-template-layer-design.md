@@ -411,4 +411,4 @@ Windows 本机注意：`core.autocrlf=true` 会让 `gofmt -l .` 全线误报，�
 - 按 `fingerprint.webtech` 命中的 `technologies` 选模板子集，把 1698 条压成每目标几十条。
 - 误报基线：移植 `notfound.go` 的 287 行"目标不存在页面"指纹。
 - 爆破引擎与 `pkg/smb` / `pkg/gosnmp` / `pkg/exploit`（清单第 4-5 项，仍待风险判定）。
-- SOCKS5 去重：把 `cmd/artex-fingerprint` 以及 `cmd/artex-adb*` / `cmd/artex-nmap` / `cmd/artex-egress-proxy` 各自实现的 CONNECT 客户端迁到 `internal/socksconn`。本轮决策 5 明确推迟了这笔债，迁移应连着 `artex-fingerprint` 的既有固定用例一起搬，不能只挪代码。
+- SOCKS5 去重（部分完成，2027-01-01）：`cmd/artex-fingerprint` 已迁到 `internal/socksconn`，本地那份 CONNECT 客户端删除，仓库里 SOCKS5 回复码表从两份收敛为一份；迁移连着它原有的真·假代理固定用例一起走，回复码逐码断言未减。`cmd/artex-adb*` / `cmd/artex-nmap` / `cmd/artex-egress-proxy` 仍各自实现，其中 nmap 的 `replyState` 默认口径与共享表有一处不同（其它回复码报 `proxy-error` 而非 `proxy-failure`），并合需要先定哪个是准的。本轮决策 5 明确推迟了这笔债，迁移应连着既有固定用例一起搬，不能只挪代码。

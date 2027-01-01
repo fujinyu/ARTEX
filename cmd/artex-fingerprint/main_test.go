@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/fingerprint"
+	"github.com/Autumn-27/artex/internal/socksconn"
 )
 
 // ---------------------------------------------------------------------------
@@ -61,6 +62,12 @@ func startFakeProxy(t *testing.T, targets map[string]proxyTarget, fallback byte)
 }
 
 func (p *fakeProxy) addr() string { return p.ln.Addr().String() }
+
+// proxyDialerAt points a dialer at a fake task proxy with the timeout run()
+// installs, so the probe tests exercise the shared SOCKS5 path itself.
+func proxyDialerAt(addr string) *socksconn.Dialer {
+	return &socksconn.Dialer{Proxy: addr, Timeout: endpointTimeout}
+}
 
 func (p *fakeProxy) serve() {
 	for {
@@ -195,7 +202,7 @@ func TestScopeDenialNeverReadsClosed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := startFakeProxy(t, map[string]proxyTarget{dst: {reply: tc.code}}, 0x01)
-			v := probeOne(context.Background(), p.addr(), "127.0.0.1", 8080, false)
+			v := probeOne(context.Background(), proxyDialerAt(p.addr()), "127.0.0.1", 8080, false)
 			state, reason := v.portState()
 			if state != tc.wantState || reason != tc.wantReason {
 				t.Fatalf("reply 0x%02x -> %s/%s, want %s/%s", tc.code, state, reason, tc.wantState, tc.wantReason)
@@ -214,7 +221,7 @@ func TestGrantedConnectIdentifiesService(t *testing.T) {
 	dst := "127.0.0.1:8081"
 	banner := []byte("SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6\r\n")
 	p := startFakeProxy(t, map[string]proxyTarget{dst: {reply: 0x00, banner: banner}}, 0x01)
-	v := probeOne(context.Background(), p.addr(), "127.0.0.1", 8081, false)
+	v := probeOne(context.Background(), proxyDialerAt(p.addr()), "127.0.0.1", 8081, false)
 	if state, reason := v.portState(); state != stateOpen || reason != reasonConnected {
 		t.Fatalf("state %s/%s, want open/%s", state, reason, reasonConnected)
 	}
@@ -236,7 +243,7 @@ func TestGrantedConnectIdentifiesService(t *testing.T) {
 func TestPassiveDefaultSendsNoProbes(t *testing.T) {
 	dst := "127.0.0.1:8082"
 	p := startFakeProxy(t, map[string]proxyTarget{dst: {reply: 0x00}}, 0x01)
-	v := probeOne(context.Background(), p.addr(), "127.0.0.1", 8082, false)
+	v := probeOne(context.Background(), proxyDialerAt(p.addr()), "127.0.0.1", 8082, false)
 	if state, _ := v.portState(); state != stateOpen {
 		t.Fatalf("a granted tunnel must read open, got %s", state)
 	}
@@ -255,7 +262,7 @@ func TestPassiveDefaultSendsNoProbes(t *testing.T) {
 func TestActiveFlagRunsCommandProbes(t *testing.T) {
 	dst := "127.0.0.1:8083"
 	p := startFakeProxy(t, map[string]proxyTarget{dst: {reply: 0x00}}, 0x01)
-	v := probeOne(context.Background(), p.addr(), "127.0.0.1", 8083, true)
+	v := probeOne(context.Background(), proxyDialerAt(p.addr()), "127.0.0.1", 8083, true)
 	if v.res == nil {
 		t.Fatal("no result recorded")
 	}
@@ -266,11 +273,25 @@ func TestActiveFlagRunsCommandProbes(t *testing.T) {
 
 // A second, failed dial must not undo a connection that already landed.
 func TestLaterDialFailureKeepsOpen(t *testing.T) {
-	d := &endpointDialer{proxy: "127.0.0.1:1"}
+	d := &endpointDialer{dial: proxyDialerAt("127.0.0.1:1")}
 	d.note(nil)
-	d.note(&socksReplyError{code: 0x02})
+	d.note(&socksconn.ReplyError{Code: 0x02})
 	if !d.connected || d.refused || d.reason != "" {
 		t.Fatalf("connected=%v refused=%v reason=%q, want the first success to hold", d.connected, d.refused, d.reason)
+	}
+}
+
+// The shared reply-code table is the only thing that makes a policy denial
+// distinguishable from a target answer, so it is now exercised from this command
+// too. A 0x05 the target really sent must survive a later denial: the refusal was
+// evidence about the port, the denial is evidence about nothing.
+func TestRefusalSurvivesALaterDenial(t *testing.T) {
+	d := &endpointDialer{dial: proxyDialerAt("127.0.0.1:1")}
+	d.note(&socksconn.ReplyError{Code: 0x05})
+	d.note(&socksconn.ReplyError{Code: 0x02})
+	state, reason := verdict{refused: d.refused, reason: d.reason}.portState()
+	if state != stateClosed || reason != reasonRefused {
+		t.Fatalf("state=%q reason=%q, want %q/%q", state, reason, stateClosed, reasonRefused)
 	}
 }
 
@@ -495,33 +516,6 @@ func TestRunFailsClosedWithoutTaskProxy(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Errorf("stdout %q, want nothing", out.String())
-	}
-}
-
-func TestProxyAddrRequiresSocks5(t *testing.T) {
-	cases := []struct{ in, wantErr string }{
-		{"", "ALL_PROXY is not set"},
-		{"http://127.0.0.1:3128", "not socks5h"},
-		{"socks5h://", "not a socks5h"},
-	}
-	for _, c := range cases {
-		_, err := proxyAddr(func(string) string { return c.in })
-		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
-			t.Errorf("proxyAddr(%q) error %v, want it to mention %q", c.in, err, c.wantErr)
-		}
-	}
-	got, err := proxyAddr(func(string) string { return "socks5h://127.0.0.1" })
-	if err != nil || got != "127.0.0.1:1080" {
-		t.Errorf("proxyAddr defaulted to %q (%v), want 127.0.0.1:1080", got, err)
-	}
-	// The lower-case spelling is what some runners export.
-	if _, err := proxyAddr(func(k string) string {
-		if k == "all_proxy" {
-			return "socks5h://127.0.0.1:1080"
-		}
-		return ""
-	}); err != nil {
-		t.Errorf("all_proxy was not honoured: %v", err)
 	}
 }
 
