@@ -2,12 +2,17 @@ package poc
 
 import (
 	"context"
+	"crypto/sha1"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/Autumn-27/artex/wire"
 )
 
 // gradingState is the smallest thing the 404 layer needs: a published exchange with a
-// status and a body, and no network.
+// status and a body, and no network. It leaves the request wire out, which keeps the echo
+// trace inert; tests of the trace build the exchange with gradingExchange instead.
 func gradingState(status int, body string) *state {
 	s := newState(exampleTarget)
 	s.record(&SendRequest{URL: exampleTarget.BaseURL(), Method: "GET"}, &SendResult{
@@ -258,11 +263,47 @@ func runPocAt(t *testing.T, p *Poc, status int, body string) Result {
 		results[i] = res
 	}
 	opt := Options{
-		Send:     (&stubSend{results: results}).fn,
+		Send:     wireSend((&stubSend{results: results}).fn),
 		Dial:     okDial,
 		Manifest: manifestOf(t, map[string]Class{p.File: ClassProbe}),
 	}
 	return RunOne(context.Background(), p, exampleTarget, opt)
+}
+
+// wireSend records the bytes that went out the way the real transport does. A fixture that
+// leaves RequestRaw empty keeps the echo trace inert, so every end-to-end case here would
+// silently be testing the version of grading that cannot rescue anything.
+func wireSend(inner SendFunc) SendFunc {
+	return func(ctx context.Context, req SendRequest, dial wire.DialContext) (*SendResult, error) {
+		res, err := inner(ctx, req, dial)
+		if res == nil || len(res.RequestRaw) > 0 {
+			return res, err
+		}
+		// Copied, not filled in place: runPocAt hands one result to every rule, and
+		// writing the wire of rule one into it would publish that request to rule two.
+		clone := *res
+		clone.RequestRaw = requestWire(req)
+		return &clone, err
+	}
+}
+
+// requestWire is a plausible rendering of what a template sent: request line, headers, body.
+func requestWire(req SendRequest) []byte {
+	var b []byte
+	b = append(b, req.Method+" "+req.URL+" HTTP/1.1\r\n"...)
+	for _, h := range req.Headers {
+		b = append(b, h.Key+": "+h.Value+"\r\n"...)
+	}
+	b = append(b, '\r', '\n')
+	switch {
+	case len(req.RawWire) > 0:
+		b = append(b, req.RawWire...)
+	case len(req.Body) > 0:
+		b = append(b, req.Body...)
+	case len(req.Data) > 0:
+		b = append(b, req.Data...)
+	}
+	return b
 }
 
 func statusText(status int) string {
@@ -366,3 +407,100 @@ func TestGradingStaysOutOfNonHTTPAnswers(t *testing.T) {
 		t.Fatalf("suppressed = %v, want nothing graded when there was no status", got.Suppressed)
 	}
 }
+
+// gradingExchange is gradingState plus the two things the echo trace reads: the bytes that
+// went out and the variables the template chose.
+func gradingExchange(status int, sent, answer string, vars map[string]string) *state {
+	s := newState(exampleTarget)
+	s.record(&SendRequest{URL: exampleTarget.BaseURL(), Method: "POST", Body: []byte(sent)}, &SendResult{
+		Status:      status,
+		Body:        []byte(answer),
+		ResponseRaw: []byte(answer),
+		RequestRaw:  []byte(sent),
+		FinalURL:    exampleTarget.BaseURL() + "/",
+	})
+	for k, v := range vars {
+		s.vars[k] = v
+	}
+	return s
+}
+
+func TestSentValueReflected(t *testing.T) {
+	token := "2008341157"
+	long := "artexprobe9f3c1d0e7b"
+	cases := []struct {
+		name   string
+		sent   string
+		answer string
+		vars   map[string]string
+		want   bool
+	}{
+		{"md5 of a chosen number", "echo md5(" + token + ")", "x " + md5hex(token) + " y", map[string]string{"rand": token}, true},
+		{"truncated md5", "echo md5(" + token + ")", md5hex(token)[:16], map[string]string{"rand": token}, true},
+		{"sha1 of a chosen number", "sha1(" + token + ")", sha1hex(token)[:20], map[string]string{"rand": token}, true},
+		{"long token echoed as sent", "q=" + long, "index.php?q=" + long, map[string]string{"probe": long}, true},
+		{"short token echoed raw is not enough", "q=abcdefghij", "page says abcdefghij twice", map[string]string{"probe": "abcdefghij"}, false},
+		// The executor's own randoms are the exception: nothing on a fallback page can be
+		// an eight-character string this run picked seconds ago.
+		{"the same length under randstr", "q=abcdefghij", "page says abcdefghij twice", map[string]string{"randstr": "abcdefghij"}, true},
+		{"a common word of the page", "x=admin", "admin login", map[string]string{"user": "admin"}, false},
+		{"the page never saw our value", "q=" + long, "some other " + long + " text", map[string]string{"probe": "unrelated-1234567890"}, false},
+		{"the address is not a value we chose", "GET /index.html", "404 /index.html not found at example.invalid", map[string]string{"host": "example.invalid"}, false},
+		{"a captured body is page content, not a probe", "x", strings.Repeat("A", echoValueMaxBytes+1), map[string]string{"html": strings.Repeat("A", echoValueMaxBytes+1)}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := gradingExchange(404, c.sent, c.answer, c.vars)
+			if got := s.sentValueReflected(); got != c.want {
+				t.Fatalf("sentValueReflected = %v, want %v", got, c.want)
+			}
+		})
+	}
+	if gradingState(404, md5hex(token)).sentValueReflected() {
+		t.Fatal("with no request wire there is nothing to trace, and inventing one would grade the layer away")
+	}
+}
+
+// The rescue has to hold past the classifier, through the template expression and the final
+// guard, or it buys nothing. The second template is the bound: a short literal the target
+// echoes is reflection, but it is also a string an error page could carry, so it stays
+// graded away and the reader is told so.
+func TestSoft404EchoRescueEndToEnd(t *testing.T) {
+	token := "2008341157"
+	hashProbe := &Poc{
+		ID:   "cgi-hash-probe",
+		File: "cgi-hash-probe.yaml",
+		Set:  []SetVar{{Key: "rand", Value: token}},
+		Rules: []Rule{{
+			Key:        "r0",
+			Request:    Request{Method: "POST", Path: "/cgi-bin/php", Body: `<?php system("echo md5({{rand}})"); ?>`},
+			Expression: `response.body.bcontains(bytes(md5(string(rand))))`,
+		}},
+		Expression: `r0()`,
+	}
+	got := runPocAt(t, hashProbe, 404, "PHP Notice: undefined index "+md5hex(token))
+	if got.Verdict != VerdictHit {
+		t.Fatalf("verdict = %q, want hit: a fallback page carrying the digest of a value this run invented is the finding (errors %v, suppressed %v)", got.Verdict, got.Errors, got.Suppressed)
+	}
+	if len(got.Suppressed) != 0 {
+		t.Fatalf("suppressed = %v, want no grading detail beside a rescued match", got.Suppressed)
+	}
+
+	shortEcho := &Poc{
+		ID:   "short-echo",
+		File: "short-echo.yaml",
+		Set:  []SetVar{{Key: "marker", Value: "abcdefghij"}},
+		Rules: []Rule{{
+			Key:        "r0",
+			Request:    Request{Method: "GET", Path: "/search?q={{marker}}"},
+			Expression: `response.body.bcontains(bytes(marker))`,
+		}},
+		Expression: `r0()`,
+	}
+	quiet := runPocAt(t, shortEcho, 404, "no results for abcdefghij")
+	if quiet.Verdict != VerdictNoHit || len(quiet.Suppressed) == 0 {
+		t.Fatalf("verdict = %q suppressed = %v, want a graded negative for a ten-character echo", quiet.Verdict, quiet.Suppressed)
+	}
+}
+
+func sha1hex(s string) string { return fmt.Sprintf("%x", sha1.Sum([]byte(s))) }

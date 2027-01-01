@@ -1,6 +1,10 @@
 package poc
 
 import (
+	"bytes"
+	"crypto/md5"
+	"crypto/sha1"
+	"encoding/hex"
 	"regexp"
 	"strings"
 
@@ -215,6 +219,97 @@ func (s *state) ruleExprTrusts404(rule Rule) bool {
 	return false
 }
 
+// A 404 is graded away because the fallback page may have carried the matched string
+// before this run asked for it. That reasoning fails for a value the run invented: an error
+// page cannot already contain the md5 of a number chosen seconds ago, so when one does, the
+// target echoed or evaluated what we sent. The rule that matched was written to detect
+// exactly that, and the status of the page it arrived on is beside the point. Grading it
+// away would suppress the strongest evidence in the corpus in order to keep out the weakest.
+//
+// The trace reads only bytes the exchange already produced, so it sends nothing and touches
+// no egress decision. It is one-directional: it can lift a graded-away match into a
+// reportable one and cannot create a match, and every unclear case answers the conservative
+// way. A marker baked into an encoded payload, with no variable to trace it back to, is
+// still suppressed.
+const (
+	// echoValueMinBytes is the shortest value considered. Below it an ordinary word of
+	// the page reads as a token this run chose.
+	echoValueMinBytes = 8
+	// echoValueMaxBytes bounds the scan the other way. A set: clause that captures a
+	// response body holds page content rather than a probe value, and matching page
+	// content against the page proves nothing while costing a substring search per rule.
+	echoValueMaxBytes = 512
+	// echoRawMinBytes is the floor for trusting a plain echo of a template's own literal,
+	// which is often an English word. Executor-chosen randoms need no such floor, so the
+	// names in executorRandoms are checked at echoValueMinBytes instead.
+	echoRawMinBytes = 16
+	// echoDigestProbe is how much of a digest is looked for. Templates truncate on purpose
+	// (substr(md5(...),0,31)), and sixteen hex characters is past coincidence either way.
+	echoDigestProbe = 16
+)
+
+// executorRandoms names the namespace entries whose bytes newState picked at run time, so an
+// echo of them counts at the shorter length.
+var executorRandoms = map[string]bool{
+	"randstr": true, "randbody": true, "rboundary": true, "rboundary2": true, "rfilename": true,
+}
+
+// sentValueReflected reports whether the answer carries a value this run introduced, either
+// as the bytes sent or as the digest a template asks the target to compute over them.
+func (s *state) sentValueReflected() bool {
+	sent := wireBytes(s.request)
+	answer := wireBytes(s.response)
+	if len(sent) == 0 || len(answer) == 0 || s.lastSend == nil {
+		return false
+	}
+	// The address and path we asked for are in the namespace and on the page, which prints
+	// the URL it could not find. They came from the target, not from this run.
+	identity := strings.Join([]string{s.lastSend.URL, s.lastSend.HostOverride, s.lastSend.Peer}, "\x00")
+	for name, v := range s.vars {
+		t := strings.TrimSpace(stringifyVar(v))
+		if len(t) < echoValueMinBytes || len(t) > echoValueMaxBytes {
+			continue
+		}
+		if strings.Contains(identity, t) || !bytes.Contains(sent, []byte(t)) {
+			continue
+		}
+		floor := echoRawMinBytes
+		if executorRandoms[name] {
+			floor = echoValueMinBytes
+		}
+		if len(t) >= floor && bytes.Contains(answer, []byte(t)) {
+			return true
+		}
+		for _, d := range echoDigests(t) {
+			if bytes.Contains(answer, d) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// wireBytes is the raw text of an exchange, the only form that carries a value spelled the
+// way it went out. request.body leaves the headers out, and injected markers live there.
+func wireBytes(exchange map[string]any) []byte {
+	if exchange == nil {
+		return nil
+	}
+	b, _ := exchange["raw"].([]byte)
+	return b
+}
+
+// echoDigests returns the hex forms a template may ask the target to make of a value. Only
+// the prefix is kept, which is both the truncated and the full spelling.
+func echoDigests(v string) [][]byte {
+	m := md5.Sum([]byte(v))
+	h := sha1.Sum([]byte(v))
+	return [][]byte{
+		[]byte(hex.EncodeToString(m[:])[:echoDigestProbe]),
+		[]byte(hex.EncodeToString(h[:])[:echoDigestProbe]),
+	}
+}
+
 // classifyRuleHit grades a rule whose expression came out true.
 //
 // The out-of-band arm the upstream layer carries is deliberately absent. A rule citing an
@@ -231,6 +326,9 @@ func (s *state) classifyRuleHit(rule Rule) hitKind {
 		return hitNeutral
 	}
 	if s.ruleExprTrusts404(rule) {
+		return hitTrusted
+	}
+	if s.sentValueReflected() {
 		return hitTrusted
 	}
 	return hitNone

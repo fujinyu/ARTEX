@@ -102,6 +102,13 @@ result stays a no-hit. When that happens the summary appends
 template and the rule. Use it: a template graded on every target is a template to rewrite, and a
 target that serves soft 404s is a target whose other negatives are cheap.
 
+A value this run introduced is not graded away. If the 404 page carries a token the template put
+in the request, or the md5 or sha1 of it, the page cannot have had it before the request, so the
+target echoed or evaluated what it was sent and the hit stands. Grading therefore removes the
+banner an error page could carry on its own, not the reflection or injection proof. A rule whose
+proof is a marker baked into an encoded payload, with no variable to trace, is the case that still
+gets suppressed — read the `GRADED` line and decide whether that template deserves a `set:` value.
+
 ---
 
 ## Ingestion (`ingest_scan_output`, `nuclei-jsonl`)

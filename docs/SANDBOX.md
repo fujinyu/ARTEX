@@ -315,8 +315,16 @@ A match is not automatically kept. Most corpus templates describe only a respons
 body, and a reverse proxy or SPA fallback answers every path with a 404 page that
 carries those same strings, so a match on a 404 is kept only when the rule says
 something about the status deliberately (`status == 404`, `status != 200`); a rule
-that merely accepts any answer is graded away and the result stays a miss. The
-verdict does not gain a fifth value, because the exchange did happen and did
+that merely accepts any answer is graded away and the result stays a miss.
+
+A value this run introduced is the exception. When the 404 page carries a token
+the PoC put on the wire, or the md5 or sha1 of it, the page cannot have had it
+before the request: the target echoed or evaluated what it was sent, which is
+the finding itself, so the match is kept. The layer therefore removes the
+banner an error page could carry by
+itself and keeps the reflection or injection proof.
+
+The verdict does not gain a fifth value, because the exchange did happen and did
 answer as described — what is missing is the right to call that proof. The
 suppression is accounted separately instead: the stderr summary reports how many
 misses came from a graded match, and `-vv` names the template and rule. Graded
