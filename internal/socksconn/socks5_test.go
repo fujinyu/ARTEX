@@ -248,6 +248,62 @@ func TestDialCarriesReplyCode(t *testing.T) {
 	}
 }
 
+// A caller that cancels rather than setting a deadline gets its connection back
+// promptly. The worker tools are stopped this way: the runner sends SIGTERM at the
+// call timeout, and a probe waiting on a proxy that accepted the connection and
+// then went quiet would otherwise sit out its whole bound, past the point where the
+// process is killed, so its report is lost rather than late.
+func TestCancelStopsTheExchangePromptly(t *testing.T) {
+	for _, quiet := range []string{"greeting", "connect"} {
+		t.Run(quiet, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			go func() {
+				for {
+					c, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					go func() {
+						defer c.Close()
+						if quiet == "connect" {
+							g := make([]byte, 3)
+							if _, err := io.ReadFull(c, g); err != nil {
+								return
+							}
+							_, _ = c.Write([]byte{0x05, 0x00})
+						}
+						_, _ = io.Copy(io.Discard, c)
+					}()
+				}
+			}()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			// No deadline on the context: Timeout is the loose bound the
+			// cancellation has to beat.
+			d := &Dialer{Proxy: ln.Addr().String(), Timeout: time.Minute}
+			go func() {
+				time.Sleep(100 * time.Millisecond)
+				cancel()
+			}()
+			start := time.Now()
+			_, err = d.DialContext(ctx, "tcp", "203.0.113.9:80")
+			if err == nil {
+				t.Fatal("a proxy that never answered returned a connection")
+			}
+			if took := time.Since(start); took > 5*time.Second {
+				t.Errorf("cancel during %s: took %v to give up, want the cancellation not the minute", quiet, took)
+			}
+			if got := Reason(err); got != ReasonProxyFailure {
+				t.Errorf("cancel during %s: Reason = %q, want %q", quiet, got, ReasonProxyFailure)
+			}
+		})
+	}
+}
+
 // TestTargetNamesGoToTheProxy pins the socks5h property: the proxy must see the
 // hostname, because it is what arbitrates scope and writes the audit entry. A
 // locally resolved IP here would mean the tool decided routing for itself.

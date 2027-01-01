@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/internal/socksconn"
 	"github.com/Autumn-27/artex/sandbox"
 )
 
@@ -398,25 +399,35 @@ func TestTaskProxyScanBounded(t *testing.T) {
 // Every SOCKS5 reply code maps to one state: only 0x00 is open and only
 // 0x05 (connection refused by the target) is closed. A ruleset denial
 // (0x02, out of scope or denylisted) and every other code stay
-// inconclusive, never closed (#1918).
-func TestReplyStateMapping(t *testing.T) {
+// inconclusive, never closed (#1918). The reason words are pinned as literals,
+// not as socksconn constants: this table is what the --reason column of a
+// report says, and a rename upstream has to be a decision here too.
+func TestPortStateMapping(t *testing.T) {
 	for _, tc := range []struct {
 		code          byte
 		state, reason string
 	}{
-		{0x00, stateOpen, "proxy-connect"},
-		{0x01, stateUnknown, "proxy-error"},
+		{0x01, stateUnknown, "proxy-failure"},
 		{0x02, stateUnknown, "proxy-denied"},
 		{0x03, stateUnknown, "net-unreach"},
 		{0x04, stateUnknown, "host-unreach"},
 		{0x05, stateClosed, "conn-refused"},
 		{0x06, stateUnknown, "proxy-timeout"},
-		{0x07, stateUnknown, "proxy-error"},
-		{0x08, stateUnknown, "proxy-error"},
+		{0x07, stateUnknown, "proxy-failure"},
+		{0x08, stateUnknown, "proxy-failure"},
 	} {
-		if state, reason := replyState(tc.code); state != tc.state || reason != tc.reason {
+		err := &socksconn.ReplyError{Code: tc.code}
+		if state, reason := portState(err); state != tc.state || reason != tc.reason {
 			t.Errorf("reply 0x%02x = %s %s, want %s %s", tc.code, state, reason, tc.state, tc.reason)
 		}
+	}
+	// A refusal is the one answer that reads closed, and the shared table has to
+	// keep saying so: without it a denied port would be reported as an unknown.
+	if !socksconn.Refused(&socksconn.ReplyError{Code: 0x05}) {
+		t.Error("socksconn no longer reads reply 0x05 as a target refusal")
+	}
+	if socksconn.Refused(&socksconn.ReplyError{Code: 0x02}) {
+		t.Error("socksconn reads a policy denial as a target refusal")
 	}
 }
 
@@ -452,7 +463,8 @@ func TestProbeReplyCodes(t *testing.T) {
 			}
 			_, _ = c.Write([]byte{0x05, tc.code, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 		}()
-		state, reason, reached := probe(context.Background(), ln.Addr().String(), "203.0.113.10", 80)
+		d := &socksconn.Dialer{Proxy: ln.Addr().String(), Timeout: 3 * time.Second}
+		state, reason, reached := probe(context.Background(), d, "203.0.113.10", 80)
 		_ = ln.Close()
 		if state != tc.state || reason != tc.reason || !reached {
 			t.Errorf("reply 0x%02x: probe = %s %s reached=%v, want %s %s reached=true",

@@ -9,11 +9,11 @@
 // net.Dial errors flatten both cases into one string, so this package returns a
 // ReplyError that callers can classify.
 //
-// Two worker-side tools dial through here: cmd/artex-fingerprint and
-// cmd/artex-poc. The reply-code table above is the reason it is shared rather
-// than restated. It is the only thing that keeps a proxy scope denial from being
-// reported as a closed port, and a second copy of it drifts silently: nothing
-// fails, a scanner just starts answering a different question.
+// Three worker-side tools dial through here: cmd/artex-fingerprint,
+// cmd/artex-poc and cmd/artex-nmap. The reply-code table above is the reason it is
+// shared rather than restated. It is the only thing that keeps a proxy scope denial
+// from being reported as a closed port, and a second copy of it drifts silently:
+// nothing fails, a scanner just starts answering a different question.
 package socksconn
 
 import (
@@ -175,6 +175,13 @@ func (d *Dialer) DialContext(ctx context.Context, network, addr string) (net.Con
 	} else {
 		_ = conn.SetDeadline(time.Now().Add(timeout))
 	}
+	// A cancelled context carries no deadline for the socket to inherit, so a
+	// proxy that stalls rather than answers would keep the caller waiting out the
+	// whole exchange. The arm is released before the connection is handed back: an
+	// established tunnel belongs to the caller, and a context cancelled after the
+	// CONNECT must not cut it from under them.
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
 	if err := d.exchange(conn, host, port); err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -283,7 +290,10 @@ func skipAddress(br *bufio.Reader, atyp byte) error {
 // Reason maps a dial failure to one of the reason constants above. Anything that
 // is not a typed proxy answer is reported as a proxy failure rather than guessed
 // at from the message text: an unrecognised failure still says nothing about the
-// target, which is the only distinction that matters downstream.
+// target, which is the only distinction that matters downstream. A caller that
+// bounds each attempt itself can relabel a failure it knows its own bound caused;
+// from here a stalled proxy and a broken one look the same, and reply code 0x06 is
+// the only timeout the proxy reports.
 func Reason(err error) string {
 	if err == nil {
 		return ""

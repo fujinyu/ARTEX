@@ -240,8 +240,9 @@ audit decisions are unchanged.
 worker has no default route and stock nmap ignores `ALL_PROXY`, so
 `/usr/bin/nmap` reports every port of an approved target `filtered
 (net-unreach)`. The shim makes one SOCKS5 CONNECT through the task proxy per
-target and port, so the proxy's scope, never-list and audit log decide every
-connection. A port is `open` only when the proxy made the connection. Every
+target and port, on the shared `internal/socksconn` dialer that answers with
+one reason vocabulary for every worker-side scanner, so the proxy's scope,
+never-list and audit log decide every connection. A port is `open` only when the proxy made the connection. Every
 other port is `inconclusive`, because the proxy refuses an out-of-scope or
 denylisted address, a closed port, a filtered port and an unreachable host
 alike; a scan with no usable proxy says so and exits 1. It takes `-sT -Pn -n

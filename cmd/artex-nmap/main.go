@@ -7,12 +7,14 @@
 //
 // This command runs the TCP connect scan itself, one SOCKS5 CONNECT through
 // the task proxy named by ALL_PROXY per target and port, so the proxy still
-// decides every connection. The proxy answers with distinct RFC 1928 reply
-// codes, and the scan reports what each one proves: 0x00 (connection made)
-// is open, 0x05 (the target refused the connection) is closed, and every
-// other code is inconclusive, never closed or filtered. That includes 0x02
-// (not allowed by ruleset: out of scope or denylisted), so a denied target
-// cannot be told from a filtered one and neither is reported as closed.
+// decides every connection. The handshake and the reply-code table live in
+// internal/socksconn, the same one the other worker-side scanners dial
+// through. The proxy answers with distinct RFC 1928 reply codes, and the scan
+// reports what each one proves: 0x00 (connection made) is open, 0x05 (the
+// target refused the connection) is closed, and every other code is
+// inconclusive, never closed or filtered. That includes 0x02 (not allowed by
+// ruleset: out of scope or denylisted), so a denied target cannot be told from
+// a filtered one and neither is reported as closed.
 // Raw SYN, UDP, ICMP and other raw-packet modes are refused: the worker
 // cannot send raw packets. A run is bounded in connections, in flight, per
 // probe and in total.
@@ -21,7 +23,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -29,7 +30,6 @@ import (
 	"math"
 	"net"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/signal"
 	"sort"
@@ -38,6 +38,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/Autumn-27/artex/internal/socksconn"
 )
 
 const (
@@ -48,6 +50,11 @@ const (
 	stateOpen       = "open"
 	stateClosed     = "closed"
 	stateUnknown    = "inconclusive"
+
+	// reasonProxyConnect is the only reason this scan invents: an open port is a
+	// CONNECT the proxy accepted, which is what was actually observed. The failure
+	// reasons come from socksconn's shared table.
+	reasonProxyConnect = "proxy-connect"
 
 	// Reasons of the ports that have no answer because the run reached
 	// scanBudget or was stopped: never probed, or cut off during the probe.
@@ -118,15 +125,16 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		fmt.Fprintf(stderr, "nmap (ARTEX task-proxy scan): %v\nNothing was scanned.\n", err)
 		return 1
 	}
-	proxy, err := proxyAddr(getenv)
+	dialer, err := socksconn.FromEnv(getenv)
 	if err != nil {
 		msg := fmt.Sprintf("no task proxy path: %v. No target was reached, so this scan is INCONCLUSIVE: it is not evidence that any port is closed or filtered or that no port is open. %s", err, bypassNote)
 		fmt.Fprintf(stdout, "nmap (ARTEX task-proxy scan): %s\n", msg)
 		return 1
 	}
+	proxy := dialer.Proxy
 
 	start := time.Now()
-	results := scan(ctx, proxy, opts)
+	results := scan(ctx, dialer, opts)
 	opts.cutOff = fmt.Sprintf("reached its time limit of %s", scanBudget)
 	if ctx.Err() != nil {
 		opts.cutOff = "was stopped from outside, for example by the timeout of the call,"
@@ -392,29 +400,7 @@ func loadServices(path string) (map[int]string, []int) {
 	return names, top
 }
 
-func proxyAddr(getenv func(string) string) (string, error) {
-	raw := strings.TrimSpace(getenv("ALL_PROXY"))
-	if raw == "" {
-		raw = strings.TrimSpace(getenv("all_proxy"))
-	}
-	if raw == "" {
-		return "", errors.New("ALL_PROXY is not set")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" {
-		return "", errors.New("ALL_PROXY is not a socks5h://host:port address")
-	}
-	if s := strings.ToLower(u.Scheme); s != "socks5h" && s != "socks5" {
-		return "", fmt.Errorf("ALL_PROXY scheme %q is not socks5h", u.Scheme)
-	}
-	port := u.Port()
-	if port == "" {
-		port = "1080"
-	}
-	return net.JoinHostPort(u.Hostname(), port), nil
-}
-
-func scan(parent context.Context, proxy string, o *options) []result {
+func scan(parent context.Context, d *socksconn.Dialer, o *options) []result {
 	var jobs []result
 	for _, t := range o.targets {
 		for _, p := range o.ports {
@@ -451,7 +437,7 @@ func scan(parent context.Context, proxy string, o *options) []result {
 		go func(r *result) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			r.state, r.reason, r.proxy = probe(ctx, proxy, r.target, r.port)
+			r.state, r.reason, r.proxy = probe(ctx, d, r.target, r.port)
 		}(&jobs[i])
 	}
 	wg.Wait()
@@ -466,97 +452,55 @@ func timeUp(ctx context.Context) bool {
 	return ctx.Err() != nil || ok && !time.Now().Before(end)
 }
 
-// replyState maps a SOCKS5 CONNECT reply code (RFC 1928) to the port state
-// it proves. Only 0x00 means the target port accepted and only 0x05 means
-// the target refused, so only those read open and closed. A ruleset denial
-// (0x02: out of scope or denylisted) and every other code (unreachable,
-// timeout, general failure) prove nothing about the port and stay
-// inconclusive.
-func replyState(code byte) (state, reason string) {
-	switch code {
-	case 0x00:
-		return stateOpen, "proxy-connect"
-	case 0x02:
-		return stateUnknown, "proxy-denied"
-	case 0x03:
-		return stateUnknown, "net-unreach"
-	case 0x04:
-		return stateUnknown, "host-unreach"
-	case 0x05:
-		return stateClosed, "conn-refused"
-	case 0x06:
-		return stateUnknown, "proxy-timeout"
+// portState reads the proxy's answer as an nmap port state. Only reply 0x05 means
+// the target refused, so it is the only failure that reads closed; a ruleset denial
+// (0x02: out of scope or denylisted) and every other answer prove nothing about the
+// port and stay inconclusive. The reason spellings are socksconn's, so one word
+// means one thing across the worker-side scanners.
+func portState(err error) (state, reason string) {
+	if socksconn.Refused(err) {
+		return stateClosed, socksconn.ReasonRefused
 	}
-	return stateUnknown, "proxy-error"
+	return stateUnknown, socksconn.Reason(err)
 }
 
-// probe makes one SOCKS5 CONNECT through the proxy (RFC 1928, no
-// authentication) and reports the state its reply code proves.
-func probe(ctx context.Context, proxy, target string, port int) (state, reason string, reached bool) {
+// timedOut reports a socket deadline rather than a refused or broken connection.
+func timedOut(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// probe makes one SOCKS5 CONNECT through the proxy and reports the state its answer
+// proves, and whether the proxy itself was reached. Nothing is sent to the target:
+// the proxy's reply is the whole observation.
+func probe(ctx context.Context, d *socksconn.Dialer, target string, port int) (state, reason string, reached bool) {
 	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	var d net.Dialer
-	c, err := d.DialContext(pctx, "tcp", proxy)
-	if err != nil {
-		if timeUp(ctx) {
-			return stateUnknown, reasonTimeLimit, false
-		}
-		if pctx.Err() != nil {
-			return stateUnknown, "proxy-timeout", false
-		}
-		return stateUnknown, "proxy-unreachable", false
+	c, err := d.DialContext(pctx, "tcp", net.JoinHostPort(target, strconv.Itoa(port)))
+	if err == nil {
+		_ = c.Close()
+		return stateOpen, reasonProxyConnect, true
 	}
-	defer c.Close()
-	if dl, ok := pctx.Deadline(); ok {
-		_ = c.SetDeadline(dl)
+	var reply *socksconn.ReplyError
+	if errors.As(err, &reply) {
+		// The proxy answered, so its code stands: a run that stopped in the same
+		// instant has an observation, not an unknown.
+		state, reason = portState(err)
+		return state, reason, true
 	}
-	// End a read that waits for the proxy as soon as the run is stopped.
-	defer context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Unix(1, 0)) })()
-	fail := func(err error) (string, string, bool) {
-		var ne net.Error
-		switch {
-		case timeUp(ctx):
-			return stateUnknown, reasonTimeLimit, true
-		case errors.As(err, &ne) && ne.Timeout():
-			return stateUnknown, "proxy-timeout", true
-		}
-		return stateUnknown, "proxy-error", true
+	var unreachable *socksconn.ProxyError
+	reached = !errors.As(err, &unreachable)
+	switch {
+	case timeUp(ctx):
+		return stateUnknown, reasonTimeLimit, reached
+	case pctx.Err() != nil || timedOut(err):
+		// The proxy accepted the connection and then said nothing inside the
+		// per-probe bound. socksconn has no reason for that, because from the
+		// socket a stalled proxy and a broken one look the same; this scan bounds
+		// each probe itself, so it is the one that can say timeout.
+		return stateUnknown, socksconn.ReasonProxyTimeout, reached
 	}
-	req := []byte{0x05, 0x01, 0x00}
-	if a, err := netip.ParseAddr(target); err == nil && a.Is4() {
-		b := a.As4()
-		req = append(req, 0x01)
-		req = append(req, b[:]...)
-	} else if err == nil {
-		b := a.As16()
-		req = append(req, 0x04)
-		req = append(req, b[:]...)
-	} else {
-		req = append(req, 0x03, byte(len(target)))
-		req = append(req, target...)
-	}
-	req = binary.BigEndian.AppendUint16(req, uint16(port))
-	buf := make([]byte, 4)
-	if _, err := c.Write([]byte{0x05, 0x01, 0x00}); err != nil {
-		return fail(err)
-	}
-	if _, err := io.ReadFull(c, buf[:2]); err != nil {
-		return fail(err)
-	}
-	if buf[0] != 0x05 || buf[1] != 0x00 {
-		return stateUnknown, "proxy-error", true
-	}
-	if _, err := c.Write(req); err != nil {
-		return fail(err)
-	}
-	if _, err := io.ReadFull(c, buf); err != nil {
-		return fail(err)
-	}
-	if buf[0] != 0x05 {
-		return stateUnknown, "proxy-error", true
-	}
-	state, reason = replyState(buf[1])
-	return state, reason, true
+	return stateUnknown, socksconn.Reason(err), reached
 }
 
 func serviceName(services map[int]string, port int) string {
