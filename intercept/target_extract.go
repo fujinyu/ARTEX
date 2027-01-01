@@ -35,6 +35,8 @@ var noTargetTools = strSet(
 	"insert_assets", "add_company_scope", "add_task_scope", "list_assets",
 	"list_untested_assets", "list_companies", "report_finding", "record_fact",
 	"save_task_credential", "list_task_credentials", "ingest_bbot", "ingest_scan_output", "ingest_android_surface", "ingest_source_surface", "record_coverage",
+	// writes the task's own findings to a file in the run directory: no connection
+	"export_findings_sarif",
 	// taxonomy lookup: the input is an id or a keyword, never a connection
 	"knowledge_lookup",
 	"cve_lookup",

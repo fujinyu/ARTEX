@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -259,6 +260,21 @@ func (s *Store) TrafficExistsForTask(ctx context.Context, taskID int64, trafficI
 		return false, errors.New("evidence store unavailable")
 	}
 	return s.Traffic.ExchangeExistsForTask(ctx, taskID, trafficID)
+}
+
+// FindingsForTask returns the findings recorded for one task, unpaginated and with
+// their report bodies. It is the same read the findings page exports from, so the
+// SARIF an agent writes matches the one an operator downloads. The task filter is
+// part of the query rather than the caller's choice: a non-positive id would drop
+// the condition and read the whole table, so it is refused here too.
+func (s *Store) FindingsForTask(taskID int64) ([]*db.DBFinding, error) {
+	if s == nil || s.DB == nil {
+		return nil, errors.New("evidence store unavailable")
+	}
+	if taskID <= 0 {
+		return nil, errors.New("no task to export findings for")
+	}
+	return s.DB.ListFindingsForExport(db.FindingFilter{TaskID: strconv.FormatInt(taskID, 10)}, nil)
 }
 
 // FindingExchange reads a complete exchange of the task from the live capture,

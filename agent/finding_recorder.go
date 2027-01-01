@@ -47,7 +47,26 @@ type TaskTrafficCaptureChecker interface {
 	TrafficExistsForTask(ctx context.Context, taskID int64, trafficID string) (bool, error)
 }
 
+// TaskFindingsExporter is implemented by a FindingRecorder that can hand back the
+// findings of one task, unpaginated and with their report bodies. export_findings_sarif
+// uses it so a run renders its own task's records: the read is task-scoped by
+// construction, so a finding id of another task cannot reach the document. No
+// context: the underlying export read (db.DB.ListFindingsForExport) has none.
+type TaskFindingsExporter interface {
+	FindingsForTask(taskID int64) ([]*db.DBFinding, error)
+}
+
 func (t *ToolSet) SetFindingRecorder(r FindingRecorder)   { t.findingRecorder = r }
 func (w *Worker) SetFindingRecorder(r FindingRecorder)    { w.findingRecorder = r }
 func (p *Planner) SetFindingRecorder(r FindingRecorder)   { p.findingRecorder = r }
 func (m *MainAgent) SetFindingRecorder(r FindingRecorder) { m.findingRecorder = r }
+
+// SetFindingsExporter hands export_findings_sarif the host's task-scoped finding
+// read. Unset (a task-less registry, a recorder that is not the evidence store) and
+// the tool reports that it is not enabled instead of writing an empty document.
+func (t *ToolSet) SetFindingsExporter(e TaskFindingsExporter) {
+	if e == nil {
+		return
+	}
+	t.exportFindings = e.FindingsForTask
+}

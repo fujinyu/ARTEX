@@ -1442,6 +1442,42 @@ func (s *AssetStore) GetByIDs(ids []int64) ([]*Asset, error) {
 	return scanAssets(rows)
 }
 
+// MapByIDs de-dupes ids (dropping non-positive ones) and returns their rows keyed
+// by id. A partial map comes back with the error: callers use these rows for
+// labels and locations, so losing one asset's label must not discard the rest.
+// The map is never nil, so callers can index it unconditionally.
+func (s *AssetStore) MapByIDs(ids []int64) (map[int64]*Asset, error) {
+	seen := make(map[int64]bool, len(ids))
+	uniq := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			uniq = append(uniq, id)
+		}
+	}
+	assets := map[int64]*Asset{}
+	if len(uniq) == 0 {
+		return assets, nil
+	}
+	list, err := s.GetByIDs(uniq)
+	for _, a := range list {
+		assets[a.ID] = a
+	}
+	return assets, err
+}
+
+// MapForFindings loads every asset anchored by the given findings, keyed by id.
+// It sits next to the store rather than in one caller because the panel's findings
+// export and the agent-side export have to agree on which asset a finding is
+// attributed to; a second copy of the walk would let the two drift.
+func (s *AssetStore) MapForFindings(fs []*DBFinding) (map[int64]*Asset, error) {
+	var ids []int64
+	for _, f := range fs {
+		ids = append(ids, f.AssetIDs...)
+	}
+	return s.MapByIDs(ids)
+}
+
 // DeleteByCompanyID hard-deletes all assets belonging to a company. Returns rows deleted.
 func (s *AssetStore) DeleteByCompanyID(companyID int64) (int64, error) {
 	res, err := s.db.Exec(`DELETE FROM assets WHERE company_id = $1`, companyID)

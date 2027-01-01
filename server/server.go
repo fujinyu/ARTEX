@@ -3476,33 +3476,18 @@ func normFilter(v string) string {
 // resolveFindingAssets loads every asset anchored by the given findings, keyed by
 // id, so each finding DTO can render its assets' labels.
 func (s *Server) resolveFindingAssets(fs []*db.DBFinding) map[int64]*db.Asset {
-	var ids []int64
-	for _, f := range fs {
-		ids = append(ids, f.AssetIDs...)
+	assets, err := s.m.pg.Assets().MapForFindings(fs)
+	if err != nil {
+		log.Printf("[findings] resolve assets: %v", err)
 	}
-	return s.resolveAssetIDs(ids)
+	return assets
 }
 
 // resolveAssetIDs de-dupes ids and loads their asset rows into an id→asset map.
 func (s *Server) resolveAssetIDs(ids []int64) map[int64]*db.Asset {
-	assets := map[int64]*db.Asset{}
-	seen := map[int64]bool{}
-	var uniq []int64
-	for _, id := range ids {
-		if id > 0 && !seen[id] {
-			seen[id] = true
-			uniq = append(uniq, id)
-		}
-	}
-	if len(uniq) == 0 {
-		return assets
-	}
-	list, err := s.m.pg.Assets().GetByIDs(uniq)
+	assets, err := s.m.pg.Assets().MapByIDs(ids)
 	if err != nil {
 		log.Printf("[findings] resolve assets: %v", err)
-	}
-	for _, a := range list {
-		assets[a.ID] = a
 	}
 	return assets
 }

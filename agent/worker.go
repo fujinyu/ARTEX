@@ -804,6 +804,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if c, ok := w.findingRecorder.(TaskTrafficCaptureChecker); ok {
 		tsx.SetTaskTrafficChecker(c.TrafficExistsForTask)
 	}
+	if c, ok := w.findingRecorder.(TaskFindingsExporter); ok {
+		tsx.SetFindingsExporter(c)
+	}
 	tsx.SetTriageClient(w.triage)
 	tsx.SetTaskID(taskID)
 	tsx.SetProxy(w.proxyAddr, w.proxyCACert)

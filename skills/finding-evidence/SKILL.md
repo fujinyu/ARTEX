@@ -76,6 +76,19 @@ Use **`retester`** for confirmed findings. Re-run original repro under original 
 preserve original evidence/reports; verdict enum is `reproduced` / `fixed` / `inconclusive`. Move to
 `fixed` only on evidence. Don't discard prior evidence. `retests`, `finding_retests`.
 
+## Hand the findings over
+
+**`export_findings_sarif(path, ids?)`** writes this task's findings as SARIF 2.1.0 in the run
+directory — the same document the findings page downloads, apart from the build version only the
+panel stamps (severity → error/warning/note, class, CWE, anchored asset, report body). Use it
+when the operator or a pipeline (CodeQL, GitLab, Semgrep,
+Dependency-Track) wants the findings out of the platform. It takes **this task only**:
+`inherited=true` rows from `list_findings` belong to another task and never land in the file, and
+an id that is not one of them is counted in `skipped_ids` instead of read. No status filter is
+applied, so a `pending` or `false_positive` finding is in it too — pass the standalone `finding_id`s
+when the pipeline should see a subset. Trust the returned `{findings, severities, bytes}`; don't
+`Read` the file back into the conversation.
+
 ## Discipline
 
 - **Verbatim, minimal, inert.** Quote exactly; don't paraphrase proof; strip nothing that matters;

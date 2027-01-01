@@ -155,6 +155,10 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 type ToolSet struct {
 	planningOutcome planningOutcome
 	findingRecorder FindingRecorder
+	// exportFindings, if set, reads the standalone findings of one task for
+	// export_findings_sarif. It comes from the host's evidence store (see
+	// TaskFindingsExporter); nil = the tool reports itself unavailable.
+	exportFindings func(taskID int64) ([]*db.DBFinding, error)
 	// triage, if set, is an advisory decision-model client used for closed-list
 	// judgements (currently the duplicate check in report_finding). nil = the
 	// judgement is left to the main model, exactly as before. See agent/triage.go.
@@ -4494,6 +4498,9 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// report_finding: if the planner itself has confirmed a finding during
 		// situational assessment, it can register it directly (same tool as the worker's).
 		t.addFinding(),
+		// export_findings_sarif: hand the operator or a pipeline the task's findings
+		// in the same SARIF the findings page downloads.
+		t.exportFindingsSARIF(),
 		// list_companies: view the company list + scopes + asset counts (to get
 		// company_id / understand attribution scopes).
 		t.listCompanies(),
