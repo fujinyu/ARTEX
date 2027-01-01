@@ -254,7 +254,9 @@ OOB 判定原打算按 interactsh 变量名扫，实测否掉了：全语料只�
 
 **（2027-01-01 修订）`brute` 类取消开关**，理由与 `oob` 同一条：执行器没有兑现它的能力。`Brute` 块被解析也被分类，但 `run.go` / `send.go` / `render.go` 从不读取它——`-allow-brute` 打开的实际后果是**只发一次基础请求、不迭代口令、然后以完整置信度报 `no-hit`**：目标付了一次登录尝试，换一个从未执行的验证。这属于没人会追回来的假阴性，而它已被三个入口承诺过（CLI `dangerNote`、`skills/nuclei-scan/SKILL.md`、`docs/SANDBOX.md`）。按 §2 与 §17 一步到位收掉：闸门对 `ClassBrute` 无条件返回 `brute-unimplemented`，`-allow-brute` 从 flag、help、`dangerNote`、两处文案与测试断言里一并删除，旧 flag 走 `unsupported option` 硬失败而不是静默忽略。爆破执行体随搬运清单第 4 项（`internal/pocengine/brute.go` 111 行加 `pkg` 侧爆破引擎）落地时再连着开关一起加回来。
 
-未同步项：`intercept/risk.go:75-76` 的 `+20` 信号仍匹配 `-allow-(brute|exploit)` 文本。删它属于放宽命令判定面（§15 需单独批准），且留着只会对一个已经打不出的参数名多算一次分，方向保守，本轮不动。
+未同步项（已在本轮之后清掉）：`intercept/risk.go:75-76` 的 `+20` 信号原本仍匹配 `-allow-(brute|exploit)`。收窄它属于改动命令判定面（§15 需单独批准），已获批后落地为只匹配 `-allow-exploit`，reason 文案同步去掉 "brute-force"；`intercept/poc_risk_seed_test.go` 不再只测抬档，而是反用一条 `-allow-brute` **不**抬档的断言把这个已打不出的参数钉住。爆破执行体随搬运清单第 4 项落地时，flag 与这条信号一起加回。
+
+同一轮里，上段"`oob` 类这轮没有开关"也被 `-oob <callback-url>` 取代：它**不是放宽闸门的开关**，只是把面板 `oob_probe` 分配的回调交给模板，类判定仍按 manifest；缺回调或缺录制腿记 `skipped: oob-required`，发出后未关联记 `inconclusive: oob-pending`，引用 DNS 通道的模板恒记 `oob-dns-unsupported`（本 build 可达的收集器只讲 HTTP）。
 
 ### 7.4 与 `intercept` / `guard` 的接合（**高危，需你单独批准**）
 

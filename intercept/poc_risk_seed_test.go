@@ -18,7 +18,7 @@ import (
 //     concept, or names a file after the tool, is not a PoC run.
 //   - A plain run scores above the scanner it sits next to, and stays below the
 //     state-changing one.
-//   - -allow-brute / -allow-exploit lift it past the high threshold. That flag is the
+//   - -allow-exploit lifts it past the high threshold. That flag is the
 //     line where the run stops being read-only, so the approval surface has to move.
 func TestArtexPocRiskClassIsLocked(t *testing.T) {
 	t.Parallel()
@@ -70,18 +70,30 @@ func TestArtexPocRiskClassIsLocked(t *testing.T) {
 	}
 
 	// The unlock has to change the tier, not just the number. An unlocked run reads as
-	// high so the operator sees it; the same command without the flag does not.
-	for _, flag := range []string{"-allow-exploit", "-allow-brute"} {
+	// high so the operator sees it; the same command without the flag does not. The
+	// second row is the retired one: `-allow-brute` now fails in the runner before a
+	// byte goes out, so the approval surface must not describe it as an unlock.
+	for _, unlock := range []struct {
+		flag   string
+		raised bool
+	}{
+		{"-allow-exploit", true},
+		{"-allow-brute", false},
+	} {
 		locked := ScoreRisk("Bash", bash("artex-poc -poc /opt/pocs http://203.0.113.10"))
-		got := ScoreRisk("Bash", bash("artex-poc -poc /opt/pocs "+flag+" http://203.0.113.10"))
-		if !slices.Contains(got.Reasons, unlockReason) {
-			t.Errorf("%s reasons %v, want the unlock signal", flag, got.Reasons)
+		got := ScoreRisk("Bash", bash("artex-poc -poc /opt/pocs "+unlock.flag+" http://203.0.113.10"))
+		raised := slices.Contains(got.Reasons, unlockReason)
+		if raised != unlock.raised {
+			t.Errorf("%s unlock signal = %v, want %v (reasons %v)", unlock.flag, raised, unlock.raised, got.Reasons)
+		}
+		if !unlock.raised {
+			continue
 		}
 		if got.Score <= locked.Score {
-			t.Errorf("%s scored %d, want above the locked run at %d", flag, got.Score, locked.Score)
+			t.Errorf("%s scored %d, want above the locked run at %d", unlock.flag, got.Score, locked.Score)
 		}
 		if got.Level != "high" {
-			t.Errorf("%s level = %q (score %d), want high", flag, got.Level, got.Score)
+			t.Errorf("%s level = %q (score %d), want high", unlock.flag, got.Level, got.Score)
 		}
 		if locked.Level == "high" {
 			t.Errorf("a default-surface run already reads as high (%d); the tiers no longer separate", locked.Score)

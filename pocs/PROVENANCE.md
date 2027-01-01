@@ -90,15 +90,16 @@ rule change cannot land without its blast radius appearing in the diff.
 | --- | --- | --- |
 | `probe` | 1376 | runs by default |
 | `write` | 164 | `-allow-exploit` |
-| `brute` | 75 | `-allow-brute` |
-| `oob` | 83 | no enabling flag this round; always skipped with reason `oob-required` |
+| `brute` | 75 | no flag; always skipped with reason `brute-unimplemented` |
+| `oob` | 83 | `-oob <callback-url>` on the recorded HTTP leg; without one of the two, skipped with `oob-required`, and a DNS-channel template is always skipped with `oob-dns-unsupported` |
 
 Structural facts recorded alongside each class: `has-brute` 75,
 `has-write-method` 730, `has-upload-form` 209, `has-multipart-upload` 121,
 `needs-oob` 89. Precedence is `brute > write > oob > probe`, which is why 89
 OOB-dependent templates yield only 83 `oob` entries: 2 are write-shaped and 4 are
 credential sweeps. The runner therefore reads `needs-oob` independently of the
-class rather than letting precedence hide a payload that can never be verified.
+class rather than letting precedence hide a payload whose proof arrives out of
+band instead of in the response.
 
 ### The accepted cost of the narrow `write` rule
 
