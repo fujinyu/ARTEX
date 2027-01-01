@@ -270,6 +270,15 @@ func (l *stagnationLink) observed(o traffic.Observed) {
 	contentType := o.RespHeader.Get("Content-Type")
 	sh := jepa.ShapeOf(o.Status, contentType, jepaHeaders(o.RespHeader), o.RespBody, nil)
 	l.countHostRequest(o)
+	// Exempt static assets from stagnation tracking only: their responses are
+	// expected to repeat identically, so feeding them to the tracker would warn
+	// on normal behaviour. Target-health observation still runs for them.
+	// Placed after the host-budget count (which meters the request the intent
+	// really spent) and before the tracker lock.
+	static := false
+	if u, err := url.Parse(o.URL); err == nil {
+		static = traffic.IsStaticAssetPath(u.EscapedPath())
+	}
 	relaxed := l.m.ctfTask(o.TaskID)
 	l.mu.Lock()
 	if l.closed {
@@ -277,7 +286,7 @@ func (l *stagnationLink) observed(o traffic.Observed) {
 		return
 	}
 	var ev traffic.StagnationEvent
-	if !relaxed {
+	if !relaxed && !static {
 		ev = l.tracker.Observe(traffic.StagnationSample{
 			TaskID: o.TaskID, IntentID: o.IntentID, Host: host, Method: o.Method, Template: o.Template,
 			ExchangeID: o.ID, StatusCode: o.Status, Skeleton: sh.Skeleton, HeaderFP: sh.HeaderFP,
@@ -414,6 +423,13 @@ func (l *stagnationLink) handleQueued(w linkWarning) {
 	}
 }
 
+// shouldThrottleStagnation reports whether a stagnation event crossed the
+// second warning tier (3R): the endpoint answers identically often enough
+// that further probes at full speed only burn budget.
+func shouldThrottleStagnation(ev traffic.StagnationEvent) bool {
+	return ev.Warn && ev.Tier >= 3*traffic.StagnationRepeat()
+}
+
 func (l *stagnationLink) handleStagnation(ev traffic.StagnationEvent) {
 	if l == nil || l.m == nil {
 		return
@@ -444,6 +460,11 @@ func (l *stagnationLink) handleStagnation(ev traffic.StagnationEvent) {
 		// Progress or a changing oracle arrived after the tier event was
 		// queued; do not veto a later call with a stale warning.
 		return
+	}
+	// The throttle marks only a verdict that is still current: a stale tier
+	// event must not pace an endpoint the target has since moved past.
+	if shouldThrottleStagnation(ev) && l.m.traffic != nil {
+		l.m.traffic.MarkStagnationThrottle(ev.Key.Host, ev.Key.Method, ev.Key.Template, 0)
 	}
 	e := l.m.engine.Load()
 	switch {

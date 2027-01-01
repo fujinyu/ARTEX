@@ -284,6 +284,11 @@ type Traffic struct {
 	// stopping() treats as "not closing".
 	closed    chan struct{}
 	closeOnce sync.Once
+	// throttleMu guards the stagnation throttle registry (stagnation_throttle.go):
+	// endpoints the stagnation tracker flagged tarpit-like are paced at one request
+	// per interval until the entry expires.
+	throttleMu sync.Mutex
+	throttles  map[throttleKey]*throttleEntry // stagnation-paced endpoints
 	// pass is the set of hosts whose MITM interception failed for a proxy/protocol
 	// reason; connections to them are tunneled transparently (fail-open) so the
 	// request still reaches the target, unrecorded, instead of being killed.

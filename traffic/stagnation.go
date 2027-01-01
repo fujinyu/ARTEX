@@ -656,3 +656,23 @@ func walkHTMLChildren(n *html.Node, nodePath string, out map[string]htmlScalar) 
 		}
 	}
 }
+
+// staticAssetExts are path suffixes whose responses are expected to be
+// identical across requests; feeding them to the stagnation tracker would
+// warn on normal behaviour.
+var staticAssetExts = []string{
+	".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+	".woff", ".woff2", ".ttf", ".map", ".mp4",
+}
+
+// IsStaticAssetPath reports whether path ends in a static-asset extension
+// (case-insensitive).
+func IsStaticAssetPath(path string) bool {
+	lower := strings.ToLower(path)
+	for _, ext := range staticAssetExts {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}

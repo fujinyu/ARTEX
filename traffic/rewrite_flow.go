@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/proxyguard"
 	"github.com/Autumn-27/artex/traffic/rewrite"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
@@ -469,6 +470,14 @@ func (s *sink) Request(f *mproxy.Flow) {
 	if s.t.bypassRewritesForFlow(f) {
 		s.bypass.Store(keyOf(f), struct{}{})
 		return
+	}
+	// A tier-2+ stagnation verdict paces this endpoint. The Request hook runs
+	// synchronously, so on an HTTP/1.1 keep-alive connection later requests on
+	// the same connection queue behind this sleep for up to the interval. The
+	// registry keys are stored lower-cased by the tracker; match that here.
+	if d := s.t.throttleDelay(strings.ToLower(f.Request.URL.Host), f.Request.Method,
+		db.TemplatePath(f.Request.URL.EscapedPath())); d > 0 {
+		time.Sleep(d)
 	}
 	if refused := s.applyRequestRewrites(f); refused != nil {
 		s.t.forgetFlowTask(f)
