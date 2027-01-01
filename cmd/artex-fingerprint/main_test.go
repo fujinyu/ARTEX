@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -550,5 +552,29 @@ func TestWriteHumanMarksUnreachedPorts(t *testing.T) {
 	}
 	if strings.Contains(text, "closed") || strings.Contains(text, "filtered") {
 		t.Errorf("text output invented a state: %s", text)
+	}
+}
+
+// The worker image ships this tool under its own name on the PATH. Unlike
+// artex-nmap it must not masquerade as another program: `artex-fingerprint -h`
+// and the scanner attribute it writes both name it, and the agent's tool
+// catalog lists it by that name.
+func TestWorkerImageInstallsFingerprintTool(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "Dockerfile.worker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	df := string(raw)
+	for _, want := range []string{
+		"COPY cmd/artex-fingerprint/ ./cmd/artex-fingerprint/",
+		"-o /out/artex-fingerprint ./cmd/artex-fingerprint",
+		"COPY --from=wrap-build /out/artex-fingerprint /usr/local/bin/artex-fingerprint",
+	} {
+		if !strings.Contains(df, want) {
+			t.Fatalf("Dockerfile.worker lacks %q", want)
+		}
+	}
+	if strings.Contains(df, "/out/artex-fingerprint /usr/local/bin/nmap") {
+		t.Fatal("artex-fingerprint must not shadow the artex-nmap shim")
 	}
 }

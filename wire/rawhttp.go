@@ -96,7 +96,10 @@ type RawHTTPRequest struct {
 	AllowArbitraryHost bool              `json:"-"`
 	TLSRootCAs         *x509.CertPool    `json:"-"`
 	TLSCertificates    []tls.Certificate `json:"-"`
-	TLSInsecure        bool              `json:"-"` // tests only; the tool never sets it
+	// TLSInsecure is unreachable from tool JSON input; only an in-process caller sets
+	// it. The PoC runner does, because a template probe targets whatever the task was
+	// authorised against, including services with a self-signed certificate.
+	TLSInsecure bool `json:"-"`
 	// SendCheck, when set, revalidates authorization immediately before the
 	// request bytes cross the network (stateful lease ownership, etc.).
 	SendCheck func() error `json:"-"`
@@ -435,7 +438,7 @@ func dialRawWithDeadline(ctx context.Context, req RawHTTPRequest, ti targetInfo,
 		MinVersion:         tls.VersionTLS12,
 		RootCAs:            req.TLSRootCAs,
 		Certificates:       req.TLSCertificates,
-		InsecureSkipVerify: req.TLSInsecure, //nolint:gosec // tests only; tool never sets it
+		InsecureSkipVerify: req.TLSInsecure, //nolint:gosec // set only in-process; see RawHTTPRequest.TLSInsecure
 	}
 	if req.TLSServerName != "" {
 		cfg.ServerName = req.TLSServerName

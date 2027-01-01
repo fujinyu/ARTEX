@@ -200,16 +200,17 @@ func TestGreyboxSourceSkillVisibilitySeedAndToggleOff(t *testing.T) {
 	testSkillVisibilitySeedAndToggleOff(t, "greybox-source")
 }
 
-// recentlyAddedPentestWorkerSkills are the 14 skills added to the skill library
-// after builtinSkillVisibility was last touched (confirmed via `git log
-// --diff-filter=A` on each SKILL.md: all land after api-recon/android-surface/
-// android-device, the only three the map carried). Of those 14, twelve default
-// to the same {pentest, worker} binding every existing entry uses; the other
-// two (playwright-cli, scopesentry) are checked separately below because they
-// are deliberately NOT in the map, and finding-evidence is checked separately
-// because it also reaches planner/mainagent. The three audit skills
-// (ad-network-audit, binary-security-review, cloud-k8s-audit) came later with
-// the same {pentest, worker} binding.
+// recentlyAddedPentestWorkerSkills are the skills that landed after
+// api-recon/android-surface/android-device — the only three entries
+// builtinSkillVisibility originally carried — and that use the same default
+// {pentest, worker} binding (confirmed via `git log --diff-filter=A` on each
+// SKILL.md). A shipped skill missing from both this list and the map gets no
+// agent_skill_visibility row anywhere, so the Skill tool never offers it;
+// cve-research-fingerprint is listed here for exactly that reason — it arrived
+// with the 0d124f87 playbook batch, after the roster was written. The two
+// infra-gated skills (playwright-cli, scopesentry) stay out of the map and are
+// asserted absent below, and finding-evidence is asserted separately because it
+// also reaches planner/mainagent.
 var recentlyAddedPentestWorkerSkills = []string{
 	"ad-network-audit",
 	"ai-app-security",
@@ -218,6 +219,7 @@ var recentlyAddedPentestWorkerSkills = []string{
 	"binary-security-review",
 	"cloud-k8s-audit",
 	"codeaudit",
+	"cve-research-fingerprint",
 	"edr-bypass-re",
 	"ghidra",
 	"gsc-sast",
@@ -229,7 +231,7 @@ var recentlyAddedPentestWorkerSkills = []string{
 
 // TestNewlySeededSkillsAppearInVisibilityTable proves, for every skill added to
 // the library after builtinSkillVisibility was last touched, that seeding binds
-// it to pentest and worker: before this fix none of these 14 skills had any
+// it to pentest and worker: before this fix none of these skills had any
 // agent_skill_visibility row for any agent anywhere, so AgentSkillNames would
 // never include them and the Skill meta-tool would never offer them.
 func TestNewlySeededSkillsAppearInVisibilityTable(t *testing.T) {
@@ -242,7 +244,7 @@ func TestNewlySeededSkillsAppearInVisibilityTable(t *testing.T) {
 
 // TestBuiltinSkillVisibilityIncludesNewSkills pins the map entries directly
 // (not just the seeded DB rows), so a future edit that silently drops one of
-// the 14 newly-mapped skills, or narrows it below {pentest, worker}, fails
+// the newly-mapped skills, or narrows it below {pentest, worker}, fails
 // here even before a database is involved.
 func TestBuiltinSkillVisibilityIncludesNewSkills(t *testing.T) {
 	t.Parallel()

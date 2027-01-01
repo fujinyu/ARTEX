@@ -877,15 +877,16 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // android-surface / android-device already established. finding-evidence is
 // the one exception that reaches beyond those two — see its own comment below.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon":       {"pentest", "worker"},
-	"android-surface": {"pentest", "worker"},
-	"android-device":  {"pentest", "worker"},
-	"greybox-source":  {"pentest", "worker"},
-	"ai-app-security": {"pentest", "worker"},
-	"api-security":    {"pentest", "worker"},
-	"bbot-recon":      {"pentest", "worker"},
-	"codeaudit":       {"pentest", "worker"},
-	"edr-bypass-re":   {"pentest", "worker"},
+	"api-recon":                {"pentest", "worker"},
+	"android-surface":          {"pentest", "worker"},
+	"android-device":           {"pentest", "worker"},
+	"greybox-source":           {"pentest", "worker"},
+	"ai-app-security":          {"pentest", "worker"},
+	"api-security":             {"pentest", "worker"},
+	"bbot-recon":               {"pentest", "worker"},
+	"codeaudit":                {"pentest", "worker"},
+	"cve-research-fingerprint": {"pentest", "worker"},
+	"edr-bypass-re":            {"pentest", "worker"},
 	// finding-evidence also goes to planner and mainagent: planner is the one
 	// that judges whether a goal is already covered before adding more intents,
 	// and mainagent is the human-machine interface that reports progress/findings
