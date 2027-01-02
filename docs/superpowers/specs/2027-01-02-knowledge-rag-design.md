@@ -213,8 +213,10 @@ embedder 配置全部 settings 键（`SetSettingsAtomic` 原子保存；枚举�
 > 2. TEI CPU 路线钉定为 `cpu-1.9@sha256:2538ea1c…`（index 仅含
 >    linux/amd64；cpu-2.x 系已停发 CPU 镜像）。arm64 走 remote direct
 >    模式，不引入 Ollama 备选。
-> 3. deploy/helm/ 下没有 README：同步面为 values.yaml 注释与 docs/OPS.md
->    的升级小节（PR-5a 已落）。
+> 3. deploy/helm/artex/README.md 确实存在：其 Back up and restore 章节与镜像
+>    无关，仍然有效；捆绑库换像后卷不可原位挂载这一升级注意事项落在
+>    docs/OPS.md 的升级小节（PR-5a 已落），README 本身是否追加一句指引
+>    留作操作者决定。
 
 ## 10. 公开面增量清单
 
