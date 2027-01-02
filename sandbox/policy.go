@@ -1112,6 +1112,14 @@ func (p *EgressPolicy) ResolveAndCheck(ctx context.Context, host string) (netip.
 // Check enforces the policy on host:port without dialling: it logs a denial or
 // resolve failure as DialPinned does and returns the address DialPinned would dial.
 func (p *EgressPolicy) Check(ctx context.Context, host string, port int, protocol string) (netip.Addr, error) {
+	// host.docker.internal is the sandbox-local alias of the machine ARTEX runs
+	// on (anti-pot addressing: the agent's goal was rewritten to it). Only the
+	// connection target is rewritten — recorded request bytes keep the original
+	// Host/URL — and the rewritten loopback still has to pass the scope check
+	// below, so a task whose scope does not cover 127.0.0.1 is denied as before.
+	if strings.EqualFold(strings.TrimSpace(host), "host.docker.internal") {
+		host = "127.0.0.1"
+	}
 	if port <= 0 || port > 65535 {
 		p.logDecision(host, port, "", protocol, "deny", 0)
 		return netip.Addr{}, deniedf("invalid port %d", port)
