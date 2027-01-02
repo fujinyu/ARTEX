@@ -127,6 +127,11 @@ type Worker struct {
 	// projectDocReader backs the read_project_doc tool. nil = the tool reports it
 	// is disabled.
 	projectDocReader ProjectDocReader
+	// antiPot mounts the deception-aware tail; potApprover / potCorroborator wire
+	// the report_suspected_pot HITL gate and passive corroboration (nil = off).
+	antiPot         bool
+	potApprover     PotApprover
+	potCorroborator PotCorroborator
 }
 
 // WorkerSessionID returns the stable transcript key used by a worker intent.
@@ -194,6 +199,17 @@ func (w *Worker) SetProjectDocsBlock(block string) { w.projectDocsBlockRaw = blo
 // SetProjectDocReader wires the host store behind read_project_doc. nil leaves
 // the tool reporting it is disabled.
 func (w *Worker) SetProjectDocReader(r ProjectDocReader) { w.projectDocReader = r }
+
+// SetAntiPot turns on the deception-aware tail for this task's workers.
+func (w *Worker) SetAntiPot(on bool) { w.antiPot = on }
+
+// SetPotApprover wires the HITL gate behind report_suspected_pot (nil = off).
+func (w *Worker) SetPotApprover(fn PotApprover) { w.potApprover = fn }
+
+// SetPotCorroborator wires the passive decoy-signal check (nil = off).
+func (w *Worker) SetPotCorroborator(fn PotCorroborator) { w.potCorroborator = fn }
+
+func (w *Worker) deceptionTail() string { return deceptionBlockFor(w.antiPot) }
 
 // wantConstraints reports whether constraint injection is enabled (default yes).
 func (w *Worker) wantConstraints() bool { return w.injectConstraints == nil || w.injectConstraints() }
@@ -827,6 +843,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	tsx.SetTriageClient(w.triage)
 	tsx.SetTaskID(taskID)
 	tsx.SetProjectDocReader(w.projectDocReader) // read_project_doc over the task's uploaded documents
+	tsx.SetPotApprover(w.potApprover)
+	tsx.SetPotCorroborator(w.potCorroborator)
 	tsx.SetProxy(w.proxyAddr, w.proxyCACert)
 	tsx.SetStatefulGuard(intercept.StatefulGuardFromContext(ctx))
 	coverageEnabled := coverageOn(as, taskID)
@@ -912,6 +930,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	dynamicTail += toolAvailabilityBlock(ctx)
 	dynamicTail += frameLessonsBlock(w.lessonsBlock)
 	dynamicTail += projectDocsBlock(w.projectDocsBlockRaw)
+	dynamicTail += w.deceptionTail() // anti-pot tasks only: deception-aware recognition block
 	if w.wantConstraints() {
 		dynamicTail += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution
 	}

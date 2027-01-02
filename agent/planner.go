@@ -60,6 +60,11 @@ type Planner struct {
 	// projectDocReader backs the read_project_doc tool for this planner. nil = the
 	// tool reports it is disabled.
 	projectDocReader ProjectDocReader
+	// antiPot mounts the deception-aware tail and the sandbox-local goal rewrite;
+	// potApprover / potCorroborator wire report_suspected_pot (nil = off).
+	antiPot         bool
+	potApprover     PotApprover
+	potCorroborator PotCorroborator
 
 	// egressDenials reports the hosts the sandbox egress proxy refused (nil = off).
 	egressDenials func(taskID int64) []EgressDeniedHost
@@ -181,6 +186,18 @@ func (p *Planner) SetProjectDocs(fn func() string) { p.projectDocs = fn }
 // SetProjectDocReader wires the host store behind read_project_doc. nil leaves
 // the tool reporting it is disabled.
 func (p *Planner) SetProjectDocReader(r ProjectDocReader) { p.projectDocReader = r }
+
+// SetAntiPot turns on the deception-aware tail and the sandbox-local goal
+// addressing rewrite for this planner.
+func (p *Planner) SetAntiPot(on bool) { p.antiPot = on }
+
+// SetPotApprover wires the HITL gate behind report_suspected_pot (nil = off).
+func (p *Planner) SetPotApprover(fn PotApprover) { p.potApprover = fn }
+
+// SetPotCorroborator wires the passive decoy-signal check (nil = off).
+func (p *Planner) SetPotCorroborator(fn PotCorroborator) { p.potCorroborator = fn }
+
+func (p *Planner) deceptionTail() string { return deceptionBlockFor(p.antiPot) }
 
 // resolveProjectDocs reads the project-document block. Best-effort: a store
 // failure yields an empty block instead of blocking a planning round.
@@ -823,6 +840,9 @@ func hasNonEmptyGoalNodes(ts *db.ExplorationStore) bool {
 }
 
 func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, goal string, triggers []TriggerEvent, hooks harness.HookRunner, emit func(db.Activity)) (met bool, reason string, err error) {
+	if p.antiPot {
+		goal = sandboxLocalTargetRewrite(goal) // loopback targets become host.docker.internal: reachable from the sandbox
+	}
 	if ts == nil {
 		msg := fmt.Sprintf("task %d: refusing to plan on empty context (exploration store is nil)", taskID)
 		log.Printf("[planner] %s", msg)
@@ -877,6 +897,8 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	}
 	tsx.SetTaskID(taskID)
 	tsx.SetProjectDocReader(p.projectDocReader) // read_project_doc over the task's uploaded documents
+	tsx.SetPotApprover(p.potApprover)
+	tsx.SetPotCorroborator(p.potCorroborator)
 	tsx.SetProxy(p.proxyAddr, p.proxyCACert)
 	tsx.SetStatefulGuard(intercept.StatefulGuardFromContext(ctx))
 	tsx.SetCoverageEnabled(coverageOn(as, taskID))
@@ -948,6 +970,7 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	// Operator project documents (authorization, scope, scoring rules) close the
 	// system tail. Task-stable across rounds, so the prompt cache is preserved.
 	sysBody += p.resolveProjectDocs()
+	sysBody += p.deceptionTail() // anti-pot tasks only: deception-aware recognition block
 	system, boundary := deferredSystem(sysBody, def)
 	if lessons := frameLessonsBlock(p.lessonsBlock); lessons != "" {
 		system = append(system, strings.TrimPrefix(lessons, "\n\n"))
