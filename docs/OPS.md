@@ -107,6 +107,31 @@ and starts tool discovery for enabled MCP servers with an empty tool cache.
 To verify saved records without starting this work, inspect the restored PostgreSQL
 copy in a read-only transaction.
 
+### Upgrading the bundled database to the pgvector image
+
+The bundled database moved from `postgres:16-alpine` to
+`pgvector/pgvector:1.0.0-pg17` (PostgreSQL 16 -> 17 on a Debian base).
+The old data volume cannot be mounted by the new image: the two images
+disagree on collation ordering and the major versions differ in the
+on-disk format, so PostgreSQL refuses to start. Upgrade is dump and
+restore, in this order:
+
+1. Back up while the old container is still running: `scripts/backup.sh`
+   (compose) — or for Helm, `kubectl exec` the same `pg_dumpall` into a
+   local file.
+2. Stop the stack and remove the volume: `docker compose down` then
+   `docker volume rm <project>_pgdata` (Helm: delete the StatefulSet and
+   its `pgdata` PVC after `helm upgrade` changed the image — the
+   StatefulSet will not recycle the volume by itself).
+3. Start again: the new image initialises an empty 17 cluster.
+4. Restore with the command from `scripts/backup.sh`'s header —
+   gunzip into `psql` inside the fresh `postgres` service.
+
+External databases are unaffected: the knowledge-base feature only needs
+the `vector` extension (PostgreSQL 13+), so a self-hosted PostgreSQL 16
+with pgvector installed keeps working. Verify the restore with
+`psql -c '\dt'` before deleting any volume backups.
+
 ## 4. Key rotation
 
 - **`jwt.key`** — signing key for the 7-day HS256 session tokens. Replacing it
@@ -173,3 +198,24 @@ What the script does:
 4. Invalidates all existing JWT sessions (both by replacing `jwt.key` and by
    incrementing `auth.password_version`). Restart ARTEX immediately afterwards so
    the running server loads the new keys.
+
+## RAG embedding sidecar
+
+`docker compose --profile rag up -d` starts `rag-embeddings`, a local
+CPU embedding router (HuggingFace text-embeddings-inference, pinned by
+digest) that serves the OpenAI-compatible `/embeddings` API for the
+knowledge base. It is off by default: without the profile nothing
+starts and the panel never calls it.
+
+- Reachable inside the compose network only at `http://rag-embeddings:80`
+  (no host port). Configure it on the system settings page (embedding
+  base URL), together with the model name `BAAI/bge-m3`.
+- First start downloads ~2.3 GB of model weights from HuggingFace into
+  the `tei-cache` volume. For an offline host, run the same image once
+  on a connected machine with the same volume, or copy the model
+  directory into the volume:
+  `docker run --rm -v <project>_tei-cache:/data ghcr.io/huggingface/text-embeddings-inference:cpu-1.9 --model-id BAAI/bge-m3`
+  then `docker cp` out of a throwaway container if the volume came from
+  another machine.
+- The pinned CPU image is linux/amd64 only. On arm64 hosts, point the
+  embedding settings at a remote endpoint instead of this sidecar.
