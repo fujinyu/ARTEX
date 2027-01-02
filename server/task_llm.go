@@ -19,6 +19,7 @@ import (
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
+	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -916,6 +917,28 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 		}
 	}
 	wk.SetProjectDocReader(s.m.pg) // read_project_doc reaches the full text of an uploaded document
+	// Anti-pot mode: deception-aware tails, the operator approval card behind
+	// report_suspected_pot, and a best-effort corroboration against the passive
+	// decoy signals already recorded for the host. A signal-scan failure never
+	// blocks intel recording.
+	var potCorroborate agent.PotCorroborator
+	if s.m.traffic != nil {
+		potCorroborate = func(ctx context.Context, host string, tid int64) bool {
+			rep, err := s.m.traffic.SignalsForTasks(ctx, traffic.SignalOptions{Host: host}, []int64{tid})
+			if err != nil {
+				return false
+			}
+			for _, sig := range rep.Signals {
+				if sig.Kind == "SUSPECTED_DECOY_TRAP" {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	wk.SetAntiPot(t.AntiPot) // deception-aware tail + sandbox-local goal addressing
+	wk.SetPotApprover(s.approvePotDecision)
+	wk.SetPotCorroborator(potCorroborate)
 	pl := agent.NewPlanner(plannerRuntime, "task-router", s.m.dir, tx, plannerRuntime.CompactionWindow(), s.agentMaxTurns("planner"))
 	// The planner's run budget bounds one planning round the same way the worker's
 	// bounds one intent: Planner.Plan turns it into MaxDuration (plus the round
@@ -948,6 +971,9 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 		})
 	}
 	pl.SetProjectDocReader(s.m.pg) // read_project_doc reaches the full text of an uploaded document
+	pl.SetAntiPot(t.AntiPot)
+	pl.SetPotApprover(s.approvePotDecision)
+	pl.SetPotCorroborator(potCorroborate)
 	// cold-digest §7: background compaction of cold nodes. This per-task planner set
 	// (agentsForTask) is exactly what the engine actually drives through the authoritative
 	// resolver, so the Compactor must hook in here. The planner provider goes through task routing (§4: same model as the agent, resolved with the task's LLM chain); compaction uses Complete to generate the body in one shot.

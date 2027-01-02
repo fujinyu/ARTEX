@@ -69,6 +69,7 @@ type TaskDTO struct {
 	ArchiveBlockedBy    string             `json:"archive_blocked_by_task_id,omitempty"`
 	CompanyIDs          []int64            `json:"company_ids"`
 	CoverageEnabled     bool               `json:"coverage_enabled"` // asset coverage feature switch (fixed at creation)
+	AntiPot             bool               `json:"anti_pot"`         // anti-pot mode switch
 	TaskMode            string             `json:"task_mode"`
 	WorkerMemoryProfile string             `json:"worker_memory_profile"`
 	CoverageProfile     string             `json:"coverage_profile,omitempty"`
@@ -181,6 +182,7 @@ func taskDTO(t *Task, status string) TaskDTO {
 		SourceTaskIDs:       sourceIDs,
 		CompanyIDs:          lifecycle.CompanyIDs,
 		CoverageEnabled:     t.CoverageEnabled,
+		AntiPot:             t.AntiPot,
 		TaskMode:            t.TaskMode,
 		WorkerMemoryProfile: t.WorkerMemoryProfile,
 		CoverageProfile:     t.CoverageProfile,

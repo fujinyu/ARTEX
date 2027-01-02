@@ -74,6 +74,7 @@ type Task struct {
 	PlanHeartbeatSeconds int                    `json:"plan_heartbeat_seconds"` // planner heartbeat trigger interval (seconds)
 	PlanQuietMode        bool                   `json:"plan_quiet_mode"`        // planner quiet-mode switch (#86), editable mid-run
 	CoverageEnabled      bool                   `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
+	AntiPot              bool                   `json:"anti_pot"`               // anti-pot mode: deception-aware prompt + mandatory sandbox + pot-intel approval (fixed at creation, patchable)
 	TaskMode             string                 `json:"task_mode"`              // "goal" (default), "coverage" (Active-SLAM frontier) or "ctf" (isolated lab)
 	WorkerMemoryProfile  string                 `json:"worker_memory_profile"`  // immutable worker memory profile (standard|heavy)
 	CoverageProfile      string                 `json:"coverage_profile,omitempty"`
@@ -1490,6 +1491,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		TimeoutSeconds: pt.TimeoutSeconds, PlanHeartbeatSeconds: pt.PlanHeartbeatSeconds,
 		PlanQuietMode:       pt.PlanQuietMode,
 		CoverageEnabled:     pt.CoverageEnabled,
+		AntiPot:             pt.AntiPot,
 		TaskMode:            pt.TaskMode,
 		WorkerMemoryProfile: pt.WorkerMemoryProfile,
 		CoverageProfile:     pt.CoverageProfile,
@@ -1590,6 +1592,7 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 	// Turbo: the committed flag is what a decision is checked against, so a
 	// switch off holds from the commit above even before this store.
 	task.turbo.Store(updated.Turbo)
+	task.AntiPot = updated.AntiPot
 	wasTargetGateEnabled := task.targetGate.Load()
 	task.targetGate.Store(updated.TargetGate)
 	if wasTargetGateEnabled && !updated.TargetGate {

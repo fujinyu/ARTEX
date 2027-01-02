@@ -61,6 +61,7 @@ type Server struct {
 	m             *Manager
 	engine        *Engine
 	ctx           context.Context
+	pot           potGate // anti-pot HITL claim/decision state (process-local by design)
 
 	proxyChecks sync.Map // ids of the proxy pool entries being checked
 
@@ -1306,6 +1307,8 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "POST /api/tasks/{id}/project-docs", perm.Authenticated, s.uploadProjectDoc)
 	s.handle(mux, "GET /api/tasks/{id}/project-docs", perm.Authenticated, s.listProjectDocs)
 	s.handle(mux, "DELETE /api/tasks/{id}/project-docs/{docId}", perm.Authenticated, s.deleteProjectDoc)
+	// suspected-honeypot intel of an anti-pot task (report chapter data)
+	s.handle(mux, "GET /api/tasks/{id}/pot-alerts", perm.Authenticated, s.taskPotAlerts)
 	s.handle(mux, "POST /api/tasks/{id}/archive", perm.Authenticated, s.queueTaskArchive)
 	s.handle(mux, "POST /api/tasks/archive/batch", perm.Authenticated, s.queueTaskArchivesBatch)
 	s.handle(mux, "POST /api/task-archives/{id}/restore", perm.Authenticated, s.queueTaskArchiveRestore)
@@ -2427,6 +2430,7 @@ type createTaskReq struct {
 	Turbo                *bool    `json:"turbo,omitempty"`                 // Turbo mode: approval requests of the task are accepted automatically and recorded as decided by turbo; omitted/null/true = on, false = off. It does not change target_gate, block rules or sandbox egress.
 	SeedFirstIntent      *bool    `json:"seed_first_intent,omitempty"`     // issue one seed intent at creation (content = description + goal) so a worker can start right away without waiting for the first planner round; omitted/null = default off, the standard plan-then-execute flow. Pass true explicitly to enable (for CTF tasks often solved in one work, this skips the pre-start planner round).
 	CoverageEnabled      *bool    `json:"coverage_enabled,omitempty"`      // asset coverage feature; omitted/null = default on (true). false = disables coverage calculation/display/auto-accumulated scope + hides add_task_scope/list_untested_assets. company links are unaffected.
+	AntiPot              *bool    `json:"anti_pot,omitempty"`              // anti-pot mode: the target is a suspected honeypot; gates the deception-aware prompt, sandbox addressing rewrite and pot-intel approval. omitted/null = off
 	TaskMode             string   `json:"task_mode,omitempty"`             // "goal" (default), "coverage" (Active-SLAM frontier mode) or "ctf" (isolated lab or benchmark: no pacing rules for production targets, see docs/ctf-mode.md)
 	WorkerMemoryProfile  string   `json:"worker_memory_profile,omitempty"` // immutable task worker memory profile: standard (default) or heavy
 	// SkipGoalDecomposition makes the goal, as typed, the single goal of the task, without
@@ -2568,6 +2572,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
 		TimeoutSeconds: req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds, PlanQuietMode: req.PlanQuietMode,
 		CoverageEnabled:     req.CoverageEnabled,
+		AntiPot:             req.AntiPot != nil && *req.AntiPot,
 		TaskMode:            req.TaskMode,
 		WorkerMemoryProfile: workerMemoryProfile,
 		CoverageProfile:     req.CoverageProfile,
@@ -6155,10 +6160,20 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Same rule as the quality lookup: a failed pot-intel read is not an absence.
+	var potAlerts []db.PotAlert
+	if s.m.pg != nil {
+		var err error
+		if potAlerts, err = s.m.pg.PotAlerts(taskID, 200); err != nil {
+			log.Printf("[report] task=%s pot alerts: %v", t.ID, err)
+			writeErr(w, 500, "report unavailable: the pot-intel lookup failed, retry")
+			return
+		}
+	}
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings, Coverage: ledger,
-		Quality: quality, Residual: residual,
+		Quality: quality, Residual: residual, PotAlerts: potAlerts,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)
