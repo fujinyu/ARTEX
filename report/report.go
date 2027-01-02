@@ -44,6 +44,30 @@ type Input struct {
 // reportMaxGaps caps the coverage gap list of the report; the rest is counted.
 const reportMaxGaps = 200
 
+// notRecordedLabel is the status fallback both renderers print for a finding
+// that was never triaged.
+const notRecordedLabel = "Not recorded"
+
+// residualDispositions maps the report-facing coverage dispositions to what
+// they mean. Both renderers range over this table so the wording can never
+// drift apart.
+var residualDispositions = []struct{ name, means string }{
+	{db.DispositionBlockedMissingAuth, "needs an account or a session that the task did not have"},
+	{db.DispositionUntestedAtFinish, "not tested; not clean"},
+}
+
+// gapsOverflowLine is the counted-remainder line of a gap list cut at
+// reportMaxGaps: the same text both renderers print after their items.
+func gapsOverflowLine(total int) string {
+	return fmt.Sprintf("and %d more (see the coverage API)", total-reportMaxGaps)
+}
+
+// residualCellsOverflowLine is the counted-remainder line of the untested-cell
+// list cut at db.MaxFrontierCellsPerTask, shared by both renderers.
+func residualCellsOverflowLine(total int) string {
+	return fmt.Sprintf("and %d more (capped at %d)", total-db.MaxFrontierCellsPerTask, db.MaxFrontierCellsPerTask)
+}
+
 type findingView struct {
 	VulnClass  string
 	CVSSVector string // from the node payload; the standalone row (Q) wins when present
@@ -318,7 +342,7 @@ func Markdown(in Input) string {
 			name := nz(f.Name, nz(f.VulnClass, "Uncategorized"))
 			fmt.Fprintf(&b, "### %d. %s\n\n", i+1, findingHeading(db.NormalizeSeverity(f.Severity), name))
 			writeFindingSummary(&b, name, f.Summary, false)
-			fmt.Fprintf(&b, "- **Status**: %s\n", nz(f.Status, "Not recorded"))
+			fmt.Fprintf(&b, "- **Status**: %s\n", nz(f.Status, notRecordedLabel))
 			writeCVSSLine(&b, effectiveCVSSVector(f), f.Severity)
 			b.WriteString("\n")
 			writeAssessment(&b, f.Q, f.PoC, "####", true)
@@ -338,7 +362,7 @@ func Markdown(in Input) string {
 		fmt.Fprintf(&b, "- Ledger entries: %d, open gaps: %d\n", len(c.Entries), len(c.Gaps))
 		for i, g := range c.Gaps {
 			if i == reportMaxGaps {
-				fmt.Fprintf(&b, "- and %d more (see the coverage API)\n", len(c.Gaps)-reportMaxGaps)
+				fmt.Fprintf(&b, "- %s\n", gapsOverflowLine(len(c.Gaps)))
 				break
 			}
 			fmt.Fprintf(&b, "- %s\n", g)
@@ -391,10 +415,7 @@ func writeResidual(b *strings.Builder, r *db.CoverageResidual) {
 	if !r.Finished {
 		b.WriteString("_The task has not ended: these cells are open so far._\n\n")
 	}
-	for _, d := range []struct{ name, means string }{
-		{db.DispositionBlockedMissingAuth, "needs an account or a session that the task did not have"},
-		{db.DispositionUntestedAtFinish, "not tested; not clean"},
-	} {
+	for _, d := range residualDispositions {
 		if n := r.Counts[d.name]; n > 0 {
 			fmt.Fprintf(b, "- **%s**: %d (%s)\n", d.name, n, d.means)
 		}
@@ -408,7 +429,7 @@ func writeResidual(b *strings.Builder, r *db.CoverageResidual) {
 	b.WriteString("\n")
 	for i, c := range r.Cells {
 		if i == db.MaxFrontierCellsPerTask {
-			fmt.Fprintf(b, "- and %d more (capped at %d)\n", len(r.Cells)-db.MaxFrontierCellsPerTask, db.MaxFrontierCellsPerTask)
+			fmt.Fprintf(b, "- %s\n", residualCellsOverflowLine(len(r.Cells)))
 			break
 		}
 		fmt.Fprintf(b, "- %s: %s\n", c.Disposition, c.FrontierCell)

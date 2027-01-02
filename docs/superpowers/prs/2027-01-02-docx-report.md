@@ -11,7 +11,7 @@
 ## 实际 commit 切分（按序，每个中间 commit 可编译）
 
 1. `5a3eb4b5 feat(deps): add fumiama/go-docx for the report docx renderer`（Task 1：go.mod +2 / go.sum +4，仅 fumiama 两行；首个 import 落地后 `go mod tidy -diff` 转绿）
-2. `1ee782fd refactor(report): converge the triage, cap and assessment gates into shared pure functions`（Task 2：Markdown 侧零行为变化，证据为一次性 golden-dump 夹具比对 `Markdown` / `FindingsMarkdown` / `SingleFindingMarkdown` 三份输出 79,392 字节逐字节一致（临时 harness 已删除），另有未改动的既有 Markdown 断言测试；新增 `report/select_findings_test.go` 锁契约）
+2. `1ee782fd refactor(report): converge the triage, cap and assessment gates into shared pure functions`（Task 2：Markdown 侧零行为变化，证据为一次性 golden-dump 夹具比对：harness 覆盖 8 个渲染签名（`Markdown` / `FindingsMarkdown` / `SingleFindingMarkdown` / `detailedReport` / `detailedReportLimit` / `detailedReportFull` / `staleReportNotice` / `writeAssessment`），新旧两侧的合并 dump 各 79,392 字节且逐字节一致（临时 harness 已删除），另有未改动的既有 Markdown 断言测试；新增 `report/select_findings_test.go` 锁契约）
 3. `5e31f103 feat(report): render the docx cover and summary with the shared gates`（Task 3：`report/docx.go` 骨架 + 封面/Summary + `docxDecode` 标准库反解基架）
 4. `f55aa19f feat(report): render the findings chapter with severity colors and capped bodies`（Task 4：Finding 章 + 严重度着色 + 等宽正文）
 5. `42439387 feat(report): complete the docx mirror with the honeypot, coverage and residual chapters`（Task 5：尾部三节 + `TestWriteDocxSample` 人工复核样例导出）
@@ -60,9 +60,12 @@ narration).
   truncation, stale-report hint, assessment field set). The refactor
   commit lifts those judgments out of `Markdown` into package-level pure
   functions; Markdown output stays byte-identical (the Task 2 one-off
-  golden-dump diff — `Markdown` / `FindingsMarkdown` /
-  `SingleFindingMarkdown`, 79,392 bytes byte-identical, transient harness
-  since removed — plus the untouched existing md tests).
+  golden-dump diff covered the 8 rendering signatures `Markdown`,
+  `FindingsMarkdown`, `SingleFindingMarkdown`, `detailedReport`,
+  `detailedReportLimit`, `detailedReportFull`, `staleReportNotice`,
+  `writeAssessment`; the old-vs-new combined dumps, 79,392 bytes each, are
+  byte-identical, transient harness since removed — plus the untouched
+  existing md tests).
 - Untrusted-text handling is inherited, not duplicated: the ingest-side
   `SanitizeUntrustedText` chain is unchanged upstream (outside the
   report package), and the renderer keeps the shared `cappedReportBody`

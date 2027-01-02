@@ -31,6 +31,10 @@ const (
 	docxMonoFont = "Consolas"
 )
 
+// docxNoSummaryPlaceholder mirrors the Markdown "_No summary provided._" line
+// for a finding whose summary was never written.
+const docxNoSummaryPlaceholder = "No summary provided."
+
 // docxSeverityColor groups critical with high (the report orders them first;
 // both are the red band), keeps medium orange, low blue, everything else grey.
 func docxSeverityColor(severity string) string {
@@ -155,11 +159,14 @@ func writeDocxFindings(d *docx.Docx, sel selectedFindings) {
 		d.AddParagraph().AddText(fmt.Sprintf("%d. %s", i+1, findingHeading(db.NormalizeSeverity(f.Severity), name))).
 			Bold().Size(docxSizeFinding).Color(docxSeverityColor(f.Severity))
 		// Same rule as the Markdown heading-dedup: only skip the summary when
-		// the heading already shows its exact text.
-		if f.Summary != "" && f.Summary != headingName(name) {
+		// the heading already shows its exact text; an absent summary still
+		// gets the placeholder line, italic like the Markdown underscores.
+		if strings.TrimSpace(f.Summary) == "" {
+			d.AddParagraph().AddText(docxNoSummaryPlaceholder).Italic()
+		} else if f.Summary != headingName(name) {
 			d.AddParagraph().AddText(f.Summary)
 		}
-		docxLabelValue(d, "Status", nz(f.Status, "Not recorded"))
+		docxLabelValue(d, "Status", nz(f.Status, notRecordedLabel))
 		if line := cvssLineText(effectiveCVSSVector(f), f.Severity); line != "" {
 			docxLabelValue(d, "CVSS", line)
 		}
@@ -238,7 +245,7 @@ func writeDocxCoverage(d *docx.Docx, c *db.CoverageLedger) {
 	docxLabelValue(d, "Ledger entries", fmt.Sprintf("%d, open gaps: %d", len(c.Entries), len(c.Gaps)))
 	for i, g := range c.Gaps {
 		if i == reportMaxGaps {
-			docxBullet(d, fmt.Sprintf("and %d more (see the coverage API)", len(c.Gaps)-reportMaxGaps))
+			docxBullet(d, gapsOverflowLine(len(c.Gaps)))
 			break
 		}
 		docxBullet(d, g.String())
@@ -256,23 +263,20 @@ func writeDocxResidual(d *docx.Docx, r *db.CoverageResidual) {
 	if !r.Finished {
 		d.AddParagraph().AddText("The task has not ended: these cells are open so far.").Italic()
 	}
-	for _, dd := range []struct{ name, means string }{
-		{db.DispositionBlockedMissingAuth, "needs an account or a session that the task did not have"},
-		{db.DispositionUntestedAtFinish, "not tested; not clean"},
-	} {
+	for _, dd := range residualDispositions {
 		if n := r.Counts[dd.name]; n > 0 {
 			docxLabelValue(d, dd.name, fmt.Sprintf("%d (%s)", n, dd.means))
 		}
 	}
 	if r.Late > 0 {
-		d.AddParagraph().AddText(fmt.Sprintf("Found after coverage epoch %d was frozen: %d", r.Epoch, r.Late))
+		docxBullet(d, fmt.Sprintf("Found after coverage epoch %d was frozen: %d", r.Epoch, r.Late))
 	}
 	if r.Omitted {
-		d.AddParagraph().AddText("More candidates were found than the frontier can hold: this list is not complete.")
+		docxBullet(d, "More candidates were found than the frontier can hold: this list is not complete.")
 	}
 	for i, c := range r.Cells {
 		if i == db.MaxFrontierCellsPerTask {
-			docxBullet(d, fmt.Sprintf("and %d more (capped at %d)", len(r.Cells)-db.MaxFrontierCellsPerTask, db.MaxFrontierCellsPerTask))
+			docxBullet(d, residualCellsOverflowLine(len(r.Cells)))
 			break
 		}
 		docxBullet(d, fmt.Sprintf("%s: %s", c.Disposition, c.FrontierCell))

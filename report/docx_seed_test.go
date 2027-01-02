@@ -43,9 +43,11 @@ func TestDocxSectionOrderMatchesMarkdown(t *testing.T) {
 func TestDocxTriageExclusionAndColors(t *testing.T) {
 	fp := &db.Node{ID: 2, Kind: db.KindFinding,
 		Payload: []byte(`{"name":"planted decoy","severity":"critical","status":"` + db.FindingFalsePositive + `"}`)}
+	med := &db.Node{ID: 4, Kind: db.KindFinding, Payload: []byte(`{"name":"idor probe","severity":"medium"}`)}
+	lo := &db.Node{ID: 5, Kind: db.KindFinding, Payload: []byte(`{"name":"header gap","severity":"low"}`)}
 	low := &db.Node{ID: 3, Kind: db.KindFinding, Payload: []byte(`{"name":"info item","severity":"informational"}`)}
 	in := docxFixture()
-	in.Findings = append(in.Findings, fp, low)
+	in.Findings = append(in.Findings, fp, med, lo, low)
 	in.Quality[3] = db.FindingQuality{FindingMeta: db.FindingMeta{ID: 3}}
 	data, err := Docx(in, "test")
 	if err != nil {
@@ -62,14 +64,20 @@ func TestDocxTriageExclusionAndColors(t *testing.T) {
 	colors := map[string]string{}
 	for _, p := range paras {
 		for _, r := range p.Runs {
-			if strings.HasPrefix(r.Text, "1. ") || strings.HasPrefix(r.Text, "2. ") {
-				colors[r.Text] = r.Color
+			for _, prefix := range []string{"1. ", "2. ", "3. ", "4. "} {
+				if strings.HasPrefix(r.Text, prefix) {
+					colors[r.Text] = r.Color
+				}
 			}
 		}
 	}
+	// The whole docxSeverityColor table: critical/high red, medium orange,
+	// low blue, anything else grey.
 	for head, want := range map[string]string{
 		"1. [HIGH] Reflected XSS":      docxColorCritical,
-		"2. [INFORMATIONAL] info item": docxColorOther,
+		"2. [MEDIUM] idor probe":       docxColorMedium,
+		"3. [LOW] header gap":          docxColorLow,
+		"4. [INFORMATIONAL] info item": docxColorOther,
 	} {
 		if colors[head] != want {
 			t.Errorf("heading %q color=%q want %q (have %v)", head, colors[head], want, colors)
@@ -139,14 +147,20 @@ func TestDocxTailChapters(t *testing.T) {
 	if strings.Contains(all, "https://a.test/r2000") {
 		t.Error("the cell past the frontier cap leaked into the document")
 	}
-	// Chapter order follows the Markdown deliverable.
+	// Chapter order follows the Markdown deliverable. Presence is checked
+	// first and fatally, so a missing chapter cannot pass the order check by
+	// Index returning -1.
 	for _, c := range []struct{ earlier, later string }{
 		{"Findings", "Identified countermeasures / honeypots"},
 		{"Identified countermeasures / honeypots", "Coverage gaps"},
 		{"Coverage gaps", "Untested surface"},
 	} {
-		if strings.Index(all, c.earlier) > strings.Index(all, c.later) {
-			t.Errorf("chapter %q renders after %q", c.later, c.earlier)
+		i, j := strings.Index(all, c.earlier), strings.Index(all, c.later)
+		if i < 0 || j < 0 {
+			t.Fatalf("tail chapter missing: %q=%d %q=%d", c.earlier, i, c.later, j)
+		}
+		if !(i < j) {
+			t.Fatalf("chapter %q renders after %q", c.later, c.earlier)
 		}
 	}
 }
@@ -196,14 +210,32 @@ func TestDocxHostileMarkupStaysText(t *testing.T) {
 	if !strings.Contains(all, hostile) {
 		t.Fatalf("hostile text lost its literal content:\n%s", all)
 	}
-	// A decoded run must never masquerade as a paragraph of its own: the run
-	// count only grows by the real paragraphs, and no run parsed as XML tags.
+}
+
+// A finding whose summary was never written prints the same placeholder line
+// the Markdown deliverable does ("_No summary provided._"), rendered italic.
+func TestDocxEmptySummaryPlaceholder(t *testing.T) {
+	in := docxFixture()
+	node := in.Findings[0]
+	node.Payload = []byte(`{"name":"Nameless gap","severity":"low","summary":"","status":"open"}`)
+	data, err := Docx(in, "test")
+	if err != nil {
+		t.Fatalf("Docx: %v", err)
+	}
+	paras := docxDecode(t, data)
+	found := false
 	for _, p := range paras {
 		for _, r := range p.Runs {
-			if strings.Contains(r.Text, "<w:p>") && !strings.Contains(all, "alert(1)</script>") {
-				t.Fatal("unexpected")
+			if r.Text == docxNoSummaryPlaceholder {
+				found = true
+				if !r.Italic {
+					t.Errorf("placeholder %q is not italic", docxNoSummaryPlaceholder)
+				}
 			}
 		}
+	}
+	if !found {
+		t.Fatalf("empty summary lost the %q placeholder:\n%s", docxNoSummaryPlaceholder, docxAllText(paras))
 	}
 }
 
@@ -264,7 +296,8 @@ func docxSampleFixture() Input {
 }
 
 // TestWriteDocxSample dumps a fixture document for the manual Word/WPS/
-// LibreOffice review (spec §7). Skipped under -short so it never runs in CI.
+// LibreOffice review (spec §7). verify.sh runs the suite without -short, so
+// this always runs in CI too; -short only skips it on demand.
 func TestWriteDocxSample(t *testing.T) {
 	if testing.Short() {
 		t.Skip("sample dump is for the manual review gate")
