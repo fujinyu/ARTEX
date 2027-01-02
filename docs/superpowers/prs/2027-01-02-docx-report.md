@@ -11,7 +11,7 @@
 ## 实际 commit 切分（按序，每个中间 commit 可编译）
 
 1. `5a3eb4b5 feat(deps): add fumiama/go-docx for the report docx renderer`（Task 1：go.mod +2 / go.sum +4，仅 fumiama 两行；首个 import 落地后 `go mod tidy -diff` 转绿）
-2. `1ee782fd refactor(report): converge the triage, cap and assessment gates into shared pure functions`（Task 2：Markdown 侧零行为变化，golden 渲染逐字节不变；新增 `report/select_findings_test.go` 锁契约）
+2. `1ee782fd refactor(report): converge the triage, cap and assessment gates into shared pure functions`（Task 2：Markdown 侧零行为变化，证据为一次性 golden-dump 夹具比对 `Markdown` / `FindingsMarkdown` / `SingleFindingMarkdown` 三份输出 79,392 字节逐字节一致（临时 harness 已删除），另有未改动的既有 Markdown 断言测试；新增 `report/select_findings_test.go` 锁契约）
 3. `5e31f103 feat(report): render the docx cover and summary with the shared gates`（Task 3：`report/docx.go` 骨架 + 封面/Summary + `docxDecode` 标准库反解基架）
 4. `f55aa19f feat(report): render the findings chapter with severity colors and capped bodies`（Task 4：Finding 章 + 严重度着色 + 等宽正文）
 5. `42439387 feat(report): complete the docx mirror with the honeypot, coverage and residual chapters`（Task 5：尾部三节 + `TestWriteDocxSample` 人工复核样例导出）
@@ -46,22 +46,28 @@ narration).
 - New renderer `report.Docx(in Input, build string) ([]byte, error)`
   (`report/docx.go`; the only file importing the new dependency):
   cover page (title / task goal / generated-at / build version),
-  Summary with the one severity × quality table, Findings (severity-
-  colored H2s: critical/high red, medium orange, low blue, informational
-  gray; status, CVSS, assessment paragraphs, stale hint, and the detailed
+  Summary with the one `Severity | Count` table plus a separate
+  `Verification:` quality line, Findings (severity-colored H2s:
+  critical/high red, medium orange, low blue, informational gray;
+  status, CVSS, assessment paragraphs, stale hint, and the detailed
   report body converted to fenced-marker-free monospace paragraphs),
-  Identified countermeasures / honeypots, Coverage gaps and Residual —
-  the same chapter set and omission rules as the Markdown renderer.
+  Identified countermeasures / honeypots, Coverage gaps and Untested
+  surface — the same chapter set and omission rules as the Markdown
+  renderer.
 - Same-caliber guarantee: docx and Markdown consume the same shared pure
   functions (triage exclusion, severity-stable ordering, `findingCounts`,
   the `reportMaxGaps` cap, the 8 KiB body budget with rune-boundary
   truncation, stale-report hint, assessment field set). The refactor
   commit lifts those judgments out of `Markdown` into package-level pure
-  functions; Markdown output stays byte-identical (golden lock + the
-  untouched existing md tests).
-- Untrusted-text handling is inherited, not duplicated: the body text
-  keeps the `SanitizeUntrustedText` chain and the same truncation cap;
-  docx text goes through encoding/xml escaping, and a seed test asserts
+  functions; Markdown output stays byte-identical (the Task 2 one-off
+  golden-dump diff — `Markdown` / `FindingsMarkdown` /
+  `SingleFindingMarkdown`, 79,392 bytes byte-identical, transient harness
+  since removed — plus the untouched existing md tests).
+- Untrusted-text handling is inherited, not duplicated: the ingest-side
+  `SanitizeUntrustedText` chain is unchanged upstream (outside the
+  report package), and the renderer keeps the shared `cappedReportBody`
+  UTF-8 hardening with the same 8 KiB cap plus `docxStripFences`; docx
+  text goes through encoding/xml escaping, and a seed test asserts
   hostile `<`/`&`/fake-tag content round-trips back as plain text only.
 - Server: `GET /api/report` gains `?format=docx`. Empty or `md` keeps
   the current response byte-for-byte; unknown values return 400
@@ -106,8 +112,8 @@ narration).
 - [x] `go test ./report` with `ARTEX_PG_DSN` (from gitignored
       `.env.testpg`) — PASS (`ok github.com/Autumn-27/artex/report`);
       includes the seed locks: chapter-order parity vs Markdown, triage
-      exclusions absent, empty-findings copy, fence-marker stripping,
-      same-cap truncation, hostile-XML round-trip.
+      exclusions absent, fence-marker stripping, same-cap truncation,
+      hostile-XML round-trip.
 - [x] Server gate with `ARTEX_PG_DSN`:
       `go test ./server -run 'TestReport|TestFilenameToken' -v` — all
       seven top-level cases RUN + PASS, incl. the batch additions
@@ -162,7 +168,11 @@ narration).
 - Deferred review minors are recorded in the SDD ledger
   (`.superpowers/sdd/2027-01-02-docx-report/progress.md`): docx button
   visible label omits the "Download" word (brief-specified), no direct
-  coverage of the `format=md` variant or the docx 500 branch, and the
+  assertion of the literal `format=md` value or the docx 500 branch (the
+  default empty format's md response is asserted), the zero-findings
+  copy lacks a docx-side assertion (behavior at `report/docx.go:147`,
+  md-side assertion at `report/report_test.go:557`, same wording on
+  both sides) parked as a follow-up test item, and the
   disposition→meaning table duplication parked for a cleanup pass.
 - All examples and test fixtures are synthetic: targets are
   demo.example.test / decoy.example.test / a.test, versions 9.9.9-test /
@@ -178,7 +188,7 @@ narration).
 - [ ] `git diff main...dev --stat` 过一遍文件清单：本批代码面全部合成夹具
       （demo/decoy.example.test、a.test、9.9.9-test/sample），无真实靶标 URL、
       客户名、机密；main...dev 同时含批次1–3 与批次5 在途 docs 提交
-      （dc01f896..32e09132 中非本批的 docs(knowledge) 条目属批次5，另行评审），
+      （dc01f896..acb7dd38 中非本批的 docs(knowledge) 条目属批次5，另行评审），
       本批已过密检、批次5 docs 已核无真实 DSN/凭据（详见 task-8-report.md）
 - [ ] 确认目标仓库为公开仓且本描述不含私有上下文
 - [ ] 样例 docx（task-8-sample.docx）**不入仓**——保留在 gitignored 的
