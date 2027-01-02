@@ -53,8 +53,8 @@ func (c EmbedConfig) Ready() bool {
 	return false
 }
 
-// LoadEmbedConfig reads the six knowledge settings keys; absent keys mean
-// the feature is off (fail-closed default, no new env surface).
+// LoadEmbedConfig reads the five knowledge embedder settings keys; absent
+// keys mean the feature is off (fail-closed default, no new env surface).
 func LoadEmbedConfig(g SettingGetter) (EmbedConfig, error) {
 	cfg := EmbedConfig{Mode: ModeOff}
 	var err error
