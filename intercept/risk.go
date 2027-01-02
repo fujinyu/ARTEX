@@ -262,6 +262,9 @@ func ScoreRisk(tool string, input json.RawMessage) RiskReport {
 			reasons = append(reasons, "sensitive path (system, credential or shell startup file)")
 		}
 		return riskReport(score, reasons)
+	case "report_suspected_pot":
+		// pure intel recording: no shell, no file write, no egress
+		return riskReport(0, []string{"records honeypot intelligence"})
 	case "WebFetch", "web_search":
 		method := strings.ToUpper(f.Method)
 		switch method {

@@ -37,6 +37,9 @@ var noTargetTools = strSet(
 	"save_task_credential", "list_task_credentials", "ingest_bbot", "ingest_scan_output", "ingest_android_surface", "ingest_source_surface", "record_coverage",
 	// reads the task's own uploaded project document by id: no target in the input
 	"read_project_doc",
+	// records honeypot intel in the task's own graph: the target string names a
+	// decoy location, the tool never connects
+	"report_suspected_pot",
 	// writes the task's own findings to a file in the run directory: no connection
 	"export_findings_sarif",
 	// taxonomy lookup: the input is an id or a keyword, never a connection
