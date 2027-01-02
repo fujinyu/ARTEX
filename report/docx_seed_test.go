@@ -1,8 +1,12 @@
 package report
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -73,6 +77,80 @@ func TestDocxTriageExclusionAndColors(t *testing.T) {
 	}
 }
 
+// The tail chapters mirror the Markdown set: honeypot intel after Findings,
+// then coverage gaps capped at reportMaxGaps, then the untested surface capped
+// at db.MaxFrontierCellsPerTask. Both caps, the completeness line and the
+// disposition counts come from the shared constants, not from a docx-side rule.
+func TestDocxTailChapters(t *testing.T) {
+	in := docxFixture()
+	in.PotAlerts = []db.PotAlert{{Signal: "canary", Target: "decoy.example.test", Summary: "canary hit", Evidence: "GET /__canary"}}
+	// CoverageGap.String() renders {Kind:"a", RiskArea:"gap"} as "a gap". Exactly
+	// reportMaxGaps+5 entries so the overflow line reads "and 5 more".
+	gaps := make([]db.CoverageGap, reportMaxGaps+5)
+	for i := range gaps {
+		gaps[i] = db.CoverageGap{Kind: "a", RiskArea: "gap"}
+	}
+	in.Coverage = &db.CoverageLedger{
+		Completeness: &db.CoverageCompleteness{State: "partial", Caveat: "synthetic caveat"},
+		Gaps:         gaps,
+	}
+	cells := make([]db.ResidualCell, db.MaxFrontierCellsPerTask+1)
+	for i := range cells {
+		cells[i] = db.ResidualCell{Disposition: db.DispositionUntestedAtFinish,
+			FrontierCell: db.FrontierCell{Surface: fmt.Sprintf("https://a.test/r%04d", i), RiskArea: "injection", State: db.FrontierStateUntested}}
+	}
+	in.Residual = &db.CoverageResidual{
+		Counts: map[string]int{db.DispositionUntestedAtFinish: 2},
+		Cells:  cells,
+	}
+	data, err := Docx(in, "test")
+	if err != nil {
+		t.Fatalf("Docx: %v", err)
+	}
+	all := docxAllText(docxDecode(t, data))
+	for _, want := range []string{
+		"Identified countermeasures / honeypots",
+		"1. canary",
+		"Target: decoy.example.test",
+		"Summary: canary hit",
+		"Evidence:",
+		"GET /__canary",
+		"Coverage gaps",
+		"Completeness: partial. synthetic caveat",
+		fmt.Sprintf("Ledger entries: 0, open gaps: %d", reportMaxGaps+5),
+		"and 5 more (see the coverage API)",
+		"Untested surface",
+		"The task has not ended: these cells are open so far.",
+		"not tested; not clean",
+		fmt.Sprintf("and 1 more (capped at %d)", db.MaxFrontierCellsPerTask),
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	// The caps are the real thing: exactly reportMaxGaps gap bullets and exactly
+	// MaxFrontierCellsPerTask cells, with the entry past each cap left out.
+	if n := strings.Count(all, "• a gap"); n != reportMaxGaps {
+		t.Fatalf("gap list rendered %d bullets, want the cap %d", n, reportMaxGaps)
+	}
+	if n := strings.Count(all, "https://a.test/r"); n != db.MaxFrontierCellsPerTask {
+		t.Fatalf("residual rendered %d cells, want the cap %d", n, db.MaxFrontierCellsPerTask)
+	}
+	if strings.Contains(all, "https://a.test/r2000") {
+		t.Error("the cell past the frontier cap leaked into the document")
+	}
+	// Chapter order follows the Markdown deliverable.
+	for _, c := range []struct{ earlier, later string }{
+		{"Findings", "Identified countermeasures / honeypots"},
+		{"Identified countermeasures / honeypots", "Coverage gaps"},
+		{"Coverage gaps", "Untested surface"},
+	} {
+		if strings.Index(all, c.earlier) > strings.Index(all, c.later) {
+			t.Errorf("chapter %q renders after %q", c.later, c.earlier)
+		}
+	}
+}
+
 // Fence markers are Markdown plumbing; the docx body is monospaced so the
 // markers are stripped while every content line survives, and the byte cap is
 // the same reportMaxReportBytes the Markdown path applies, notice included.
@@ -127,4 +205,80 @@ func TestDocxHostileMarkupStaysText(t *testing.T) {
 			}
 		}
 	}
+}
+
+// docxSampleFixture is the whole document in one render: three severity bands, a
+// long Chinese body past the shared byte cap on a stale report, a pot alert, a
+// capped ledger and an open frontier. Every field is synthetic — a shared sample
+// must never carry a real target.
+func docxSampleFixture() Input {
+	long := "## 复现步骤\n\n" +
+		"下面的正文刻意超过 reportMaxReportBytes，用来人工核对长文在 Word、WPS 与 LibreOffice 里的等宽渲染，" +
+		"以及按字节截断时中文字符不会被切成乱码。\n\n" +
+		"```http\nGET /search?q=<svg/onload=alert(1)> HTTP/1.1\nHost: demo.example.test\n```\n\n"
+	for len(long) < reportMaxReportBytes+512 {
+		long += "补充说明：这一行重复到越过共享的字节上限，截断提示必须紧跟在截断后的段落之后出现。\n"
+	}
+	nodes := []*db.Node{
+		{ID: 1, Kind: db.KindFinding, Payload: []byte(`{"name":"Reflected XSS in the search box","severity":"critical","summary":"The query parameter echoes into the page without escaping.","status":"confirmed","evidence":{"poc":"GET /search?q=<svg/onload=alert(1)> HTTP/1.1\nHost: demo.example.test"}}`)},
+		{ID: 2, Kind: db.KindFinding, Payload: []byte(`{"name":"IDOR on the order endpoint","severity":"medium","summary":"Another tenant's order id returns its own record.","status":"confirmed","evidence":{"poc":"GET /api/orders/10002 HTTP/1.1\nHost: demo.example.test\nCookie: session=synthetic"}}`)},
+		{ID: 3, Kind: db.KindFinding, Payload: []byte(`{"name":"Missing security headers","severity":"low","summary":"The login page sends neither CSP nor HSTS.","status":"open"}`)},
+	}
+	quality := map[int64]db.FindingQuality{
+		1: {FindingMeta: db.FindingMeta{ID: 101, TrafficCount: 4, CVSSVector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"},
+			PoeLevel: 4, VerificationStatus: db.VerificationVerified,
+			ConfidenceRationale: "四次绑定流量都回显同一个 payload，无替代解释。",
+			Report:              long, EvidenceVersion: 7, ReportEvidenceVersion: 5},
+		2: {FindingMeta: db.FindingMeta{ID: 102, TrafficCount: 2}, PoeLevel: 3,
+			VerificationStatus: db.VerificationVerified, Report: "## Overview\nDifferent session, same endpoint, another tenant's record."},
+		3: {FindingMeta: db.FindingMeta{ID: 103}, PoeLevel: 2, VerificationStatus: db.VerificationUnverified},
+	}
+	return Input{
+		Title:       "Synthetic engagement — demo.example.test",
+		Goal:        "exercise every docx chapter for the manual reader check",
+		GeneratedAt: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC),
+		AssetCounts: map[string]int{"domain": 2, "ip": 1, "url": 14},
+		Findings:    nodes,
+		Quality:     quality,
+		PotAlerts: []db.PotAlert{{Signal: "canary-token", Target: "decoy.example.test",
+			Summary:  "A planted value came back in a listing response.",
+			Evidence: "GET /__canary HTTP/1.1\nHost: demo.example.test\n\nflag-in-a-decoy"}},
+		Coverage: &db.CoverageLedger{
+			Entries: []db.CoverageEntry{
+				{Surface: "demo.example.test", RiskArea: "xss", Outcome: db.OutcomeReported, Evidence: "reflected payload", Proven: true},
+				{Surface: "demo.example.test", RiskArea: "idor", Outcome: db.OutcomeNeedsFollowUp, Evidence: "GET /api/orders/10002"},
+			},
+			Gaps: []db.CoverageGap{
+				{Kind: "needs_follow_up", Surface: "demo.example.test", RiskArea: "idor"},
+				{Kind: "unrecorded_risk_class", RiskArea: "sqli"},
+			},
+			Completeness: &db.CoverageCompleteness{State: "timeout", Caveat: "The run stopped on the task timeout with open cells."},
+		},
+		Residual: &db.CoverageResidual{Finished: false, Epoch: 3, Late: 1, Omitted: true,
+			Counts: map[string]int{db.DispositionBlockedMissingAuth: 1, db.DispositionUntestedAtFinish: 1},
+			Cells: []db.ResidualCell{
+				{Disposition: db.DispositionBlockedMissingAuth, FrontierCell: db.FrontierCell{Surface: "demo.example.test", RiskArea: "idor", Actor: "alice", Vector: "http:get", State: db.FrontierStateUntested}},
+				{Disposition: db.DispositionUntestedAtFinish, FrontierCell: db.FrontierCell{Surface: "demo.example.test", RiskArea: "sqli", State: db.FrontierStateUntested}},
+			}},
+	}
+}
+
+// TestWriteDocxSample dumps a fixture document for the manual Word/WPS/
+// LibreOffice review (spec §7). Skipped under -short so it never runs in CI.
+func TestWriteDocxSample(t *testing.T) {
+	if testing.Short() {
+		t.Skip("sample dump is for the manual review gate")
+	}
+	data, err := Docx(docxSampleFixture(), "9.9.9-sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A fixed name under the OS temp dir rather than t.TempDir(): that directory
+	// is removed when the test ends, so the reviewer would have nothing to open.
+	// Nothing is written into the repository.
+	path := filepath.Join(os.TempDir(), "artex-docx-report-sample.docx")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("sample written to %s — open it in Word, WPS and LibreOffice", path)
 }

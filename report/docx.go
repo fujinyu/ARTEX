@@ -77,6 +77,9 @@ func Docx(in Input, build string) ([]byte, error) {
 	writeDocxCover(d, in, build)
 	writeDocxSummary(d, in, sel)
 	writeDocxFindings(d, sel)
+	writeDocxPotAlerts(d, in.PotAlerts)
+	writeDocxCoverage(d, in.Coverage)
+	writeDocxResidual(d, in.Residual)
 	var buf bytes.Buffer
 	if _, err := d.WriteTo(&buf); err != nil {
 		return nil, fmt.Errorf("docx render: %w", err)
@@ -195,6 +198,84 @@ func writeDocxAssessment(d *docx.Docx, f findingView) {
 	if strings.TrimSpace(f.PoC) != "" {
 		docxSub(d, evidenceHeading)
 		docxMono(d, f.PoC)
+	}
+}
+
+// writeDocxPotAlerts mirrors the engagement-intel chapter. Markdown wraps the
+// evidence in an escape-proof fence for its re-ingest guard; the docx is a
+// human deliverable, so the same text renders monospaced (spec §5.3).
+func writeDocxPotAlerts(d *docx.Docx, alerts []db.PotAlert) {
+	if len(alerts) == 0 {
+		return
+	}
+	docxSection(d, "Identified countermeasures / honeypots")
+	d.AddParagraph().AddText("Engagement intel: decoys the agent identified. These are not vulnerabilities of the target.").Italic()
+	for i, a := range alerts {
+		if i > 0 {
+			d.AddParagraph()
+		}
+		d.AddParagraph().AddText(fmt.Sprintf("%d. %s", i+1, a.Signal)).Bold().Size(docxSizeFinding)
+		docxLabelValue(d, "Target", a.Target)
+		if a.Summary != "" {
+			docxLabelValue(d, "Summary", a.Summary)
+		}
+		d.AddParagraph().AddText("Evidence:").Bold()
+		docxMono(d, a.Evidence)
+	}
+}
+
+// writeDocxCoverage is the ledger chapter of the mirror: same completeness
+// caveat, same open-gap count, same reportMaxGaps cut with the remainder
+// counted rather than listed.
+func writeDocxCoverage(d *docx.Docx, c *db.CoverageLedger) {
+	if c == nil {
+		return
+	}
+	docxSection(d, "Coverage gaps")
+	if c.Completeness != nil {
+		docxLabelValue(d, "Completeness", fmt.Sprintf("%s. %s", c.Completeness.State, c.Completeness.Caveat))
+	}
+	docxLabelValue(d, "Ledger entries", fmt.Sprintf("%d, open gaps: %d", len(c.Entries), len(c.Gaps)))
+	for i, g := range c.Gaps {
+		if i == reportMaxGaps {
+			docxBullet(d, fmt.Sprintf("and %d more (see the coverage API)", len(c.Gaps)-reportMaxGaps))
+			break
+		}
+		docxBullet(d, g.String())
+	}
+}
+
+// writeDocxResidual lists what the run did not cover and why, with the same
+// emptiness rule as the Markdown chapter: no cells and nothing omitted means
+// there is no chapter to read.
+func writeDocxResidual(d *docx.Docx, r *db.CoverageResidual) {
+	if r == nil || len(r.Cells) == 0 && !r.Omitted {
+		return
+	}
+	docxSection(d, "Untested surface")
+	if !r.Finished {
+		d.AddParagraph().AddText("The task has not ended: these cells are open so far.").Italic()
+	}
+	for _, dd := range []struct{ name, means string }{
+		{db.DispositionBlockedMissingAuth, "needs an account or a session that the task did not have"},
+		{db.DispositionUntestedAtFinish, "not tested; not clean"},
+	} {
+		if n := r.Counts[dd.name]; n > 0 {
+			docxLabelValue(d, dd.name, fmt.Sprintf("%d (%s)", n, dd.means))
+		}
+	}
+	if r.Late > 0 {
+		d.AddParagraph().AddText(fmt.Sprintf("Found after coverage epoch %d was frozen: %d", r.Epoch, r.Late))
+	}
+	if r.Omitted {
+		d.AddParagraph().AddText("More candidates were found than the frontier can hold: this list is not complete.")
+	}
+	for i, c := range r.Cells {
+		if i == db.MaxFrontierCellsPerTask {
+			docxBullet(d, fmt.Sprintf("and %d more (capped at %d)", len(r.Cells)-db.MaxFrontierCellsPerTask, db.MaxFrontierCellsPerTask))
+			break
+		}
+		docxBullet(d, fmt.Sprintf("%s: %s", c.Disposition, c.FrontierCell))
 	}
 }
 
