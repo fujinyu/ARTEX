@@ -74,13 +74,18 @@ func TestChunkTextDegenerateParams(t *testing.T) {
 	if got := ChunkText(text, 0, 0); len(got) != 1 || got[0] != text {
 		t.Fatal("maxRunes<=0 must fall back to MaxChunkRunes")
 	}
-	if got := ChunkText(text, 10, 10); len(got) == 0 {
-		t.Fatal("overlap>=max must self-heal, not vanish")
-	}
-	got := ChunkText(text, 10, -5)
-	for _, c := range got {
-		if utf8.RuneCountInString(c) > 10 {
-			t.Fatal("negative overlap must clamp to 0")
+	if healed := ChunkText(text, 10, 10); len(healed) != 19 {
+		t.Fatalf("overlap>=max must clamp to max/2 (step 5): want 19 chunks, got %d", len(healed))
+	} else {
+		for _, c := range healed {
+			if utf8.RuneCountInString(c) != 10 {
+				t.Fatalf("self-healed overlap must keep full windows: %d runes", utf8.RuneCountInString(c))
+			}
 		}
+	}
+	// Negative overlap clamps to 0, so consecutive windows tile the input
+	// with no gap; a length-only assertion would hold even without the clamp.
+	if tiled := ChunkText(text, 10, -5); strings.Join(tiled, "") != text {
+		t.Fatalf("negative overlap must clamp to 0: gaps detected in %d chunks", len(tiled))
 	}
 }
