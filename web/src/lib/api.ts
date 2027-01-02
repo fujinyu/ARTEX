@@ -1418,6 +1418,25 @@ export const api = {
     if (!r.ok) throw new Error(t("Report failed: {error}", { error: r.status }));
     return r.text();
   },
+  // downloadReportDocx fetches the .docx mirror of the task report (the backend sets
+  // Content-Disposition; fall back to a composed name). Authenticated blob download,
+  // same shape as exportFindings.
+  downloadReportDocx: async (task?: string) => {
+    const r = await apiFetch(`/report${tq(task)}${task ? "&" : "?"}format=docx`);
+    if (!r.ok) throw new Error(t("Report failed: {error}", { error: r.status }));
+    const blob = await r.blob();
+    const disp = r.headers.get("Content-Disposition") ?? "";
+    const m = disp.match(/filename="?([^"]+)"?/);
+    const filename = m?.[1] ?? "report.docx";
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
   chatMentions: (kind: string, query: string, signal?: AbortSignal, cursor = "") =>
     http<{ items: ChatMention[]; next_cursor?: string }>(
       `/chat/mentions?${new URLSearchParams({ kind, q: query, cursor })}`,

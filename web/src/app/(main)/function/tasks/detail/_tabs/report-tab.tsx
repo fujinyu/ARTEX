@@ -13,6 +13,7 @@ import {
   ListTreeIcon,
   RefreshCwIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
 import { Markdown } from "@/components/markdown";
@@ -23,6 +24,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { MOCK } from "@/lib/mock/enabled";
 import { cn } from "@/lib/utils";
 
 const ReportMarkdown = React.memo(Markdown);
@@ -272,6 +274,20 @@ export function ReportTab({ taskId }: { taskId: string }) {
               <Button size="sm" aria-label={`${t("Download")} .md`} onClick={() => downloadReport(taskId, report)}>
                 <DownloadIcon /> <span className="@sm:inline hidden">{t("Download")}</span> .md
               </Button>
+              {!MOCK && (
+                <Button
+                  size="sm"
+                  aria-label={`${t("Download")} .docx`}
+                  onClick={() =>
+                    void api
+                      .downloadReportDocx(taskId)
+                      .then(() => toast.success(t("Export download started")))
+                      .catch((e: unknown) => toast.error(t("Report failed: {error}", { error: (e as Error).message })))
+                  }
+                >
+                  <DownloadIcon /> <span className="@sm:inline hidden">.docx</span>
+                </Button>
+              )}
             </>
           )}
         </div>
