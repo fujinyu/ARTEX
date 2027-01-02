@@ -335,6 +335,39 @@ services:
     image: artex-egress-proxy:local
     profiles: ["build-only"]
 
+  # Optional local embedding sidecar for the knowledge base (see docs/OPS.md
+  # and the batch-5 design spec). Off by default: `up` never starts it.
+  # Enable with `docker compose --profile rag up -d`, then point the embedding
+  # base_url on the system settings page at http://rag-embeddings:80.
+  # First start downloads BAAI/bge-m3 (~2.3 GB) from HuggingFace into the
+  # tei-cache volume; pre-populate it for offline hosts (docs/OPS.md).
+  # The cpu image line is linux/amd64 only — arm64 hosts use a remote
+  # embedding endpoint instead (settings, direct mode).
+  rag-embeddings:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9@sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d
+    platform: linux/amd64
+    profiles: ["rag"]
+    command: ["--model-id", "BAAI/bge-m3"]
+    # No host port: only the panel reaches it, on the default network. The
+    # first-start download needs that network's route out; sandbox and task
+    # networks never see this service.
+    networks:
+      - default
+    volumes:
+      - tei-cache:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 256
+    mem_limit: 2g
+    cpus: 1.0
+    logging: *default-logging
+    restart: unless-stopped
+
 networks:
   runner-net:
     internal: true
@@ -348,3 +381,4 @@ networks:
 
 volumes:
   pgdata:
+  tei-cache:
