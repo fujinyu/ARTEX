@@ -174,7 +174,11 @@ type ToolSet struct {
 	as                 *db.AssetStore   // asset store (optional; nil = asset tools not available)
 	cs                 *db.CompanyStore // company store (optional)
 	// projectDocs backs read_project_doc. nil = the tool reports it is disabled.
-	projectDocs        ProjectDocReader
+	projectDocs ProjectDocReader
+	// potApprover / potCorroborator back report_suspected_pot. nil = the intel is
+	// recorded and the worker continues (clean degradation, no gate).
+	potApprover        PotApprover
+	potCorroborator    PotCorroborator
 	ts                 *db.ExplorationStore
 	statefulGuard      *intercept.StatefulTargetGuard
 	strictGateConstant *bool
@@ -4523,6 +4527,10 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// read_project_doc: full text of an operator-uploaded project document whose
 		// block in the system prompt was truncated.
 		t.readProjectDocTool(),
+		// report_suspected_pot: record an identified honeypot/decoy as engagement
+		// intel (a fact node, never a finding); anti-pot tasks gate it behind a
+		// human continue/abandon decision.
+		t.reportSuspectedPot(),
 	}
 }
 

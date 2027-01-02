@@ -895,6 +895,10 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// read_project_doc: full text of an operator-uploaded project document whose
 		// block in the system prompt was truncated.
 		t.readProjectDocTool(),
+		// report_suspected_pot: record an identified honeypot/decoy as engagement
+		// intel (a fact node, never a finding); anti-pot tasks gate it behind a
+		// human continue/abandon decision.
+		t.reportSuspectedPot(),
 		// Ghidra static analysis (optional sidecar; ARTEX_GHIDRA_URL). The tools
 		// report "not configured" instead of failing when the service is absent.
 		t.ghidraStatus(), t.ghidraAnalyze(), t.ghidraJob(), t.ghidraFunctions(),
