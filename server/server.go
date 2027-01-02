@@ -6103,6 +6103,13 @@ func (s *Server) reportStatsStore() reportStats {
 }
 
 func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
+	format := r.URL.Query().Get("format")
+	switch format {
+	case "", "md", "docx":
+	default:
+		writeErr(w, 400, "bad format: "+format)
+		return
+	}
 	t := s.m.ResolveTask(r.URL.Query().Get("task"))
 	if t == nil {
 		writeErr(w, 404, "no active task")
@@ -6170,14 +6177,46 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	md := report.Markdown(report.Input{
+	in := report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings, Coverage: ledger,
 		Quality: quality, Residual: residual, PotAlerts: potAlerts,
-	})
+	}
+	if format == "docx" {
+		data, err := report.Docx(in, BuildVersion)
+		if err != nil {
+			// No partial deliverable: a render failure says "retry", not "here is half a report".
+			log.Printf("[report] task=%s docx render: %v", t.ID, err)
+			writeErr(w, 500, "report unavailable: the docx rendering failed, retry")
+			return
+		}
+		stamp := time.Now().Format("20060102-150405")
+		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+		w.Header().Set("Content-Disposition", `attachment; filename="report-`+filenameToken(t.ID)+`-`+stamp+`.docx"`)
+		w.WriteHeader(200)
+		_, _ = w.Write(data)
+		return
+	}
+	md := report.Markdown(in)
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)
 	_, _ = w.Write([]byte(md))
+}
+
+// filenameToken keeps a task id safe inside a Content-Disposition quoted
+// string: an id resolves from user input, so anything outside the token
+// alphabet (quotes, CR/LF, spaces) is flattened to '_'.
+func filenameToken(s string) string {
+	if r := []rune(s); len(r) > 40 {
+		s = string(r[:40])
+	}
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
+			return r
+		}
+		return '_'
+	}, s)
 }
 
 func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
