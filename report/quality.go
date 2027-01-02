@@ -48,6 +48,10 @@ type Quality struct {
 	Unavailable bool
 }
 
+// labeledText is one rendered fact: a display label and the exact text that
+// follows it. Both deliverables draw their bullet and block sets from it.
+type labeledText struct{ Label, Value string }
+
 // ReportStale reports whether the stored report predates the evidence it
 // describes. Both surfaces ask this one function, so the task report and the
 // findings export cannot disagree about the same report.
@@ -104,15 +108,53 @@ func qualityFromDBFinding(f *db.DBFinding) Quality {
 	}
 }
 
+// The two assessment section headings, shared so both deliverables title the
+// same sections with the same words.
+const (
+	assessmentHeading = "Verification and confidence"
+	evidenceHeading   = "Evidence"
+)
+
 // Keep the explanation alongside the verification result, ahead of any long
 // evidence block. The traffic section, when present, supplies its own count.
 func writeAssessment(b *strings.Builder, q Quality, evidence, level string, showCount bool) {
-	fmt.Fprintf(b, "%s Verification and confidence\n\n", level)
+	fmt.Fprintf(b, "%s %s\n\n", level, assessmentHeading)
 	b.WriteString(qualityBullets(q, showCount))
 	b.WriteString(qualityNarrative(q))
 	if strings.TrimSpace(evidence) != "" {
-		fmt.Fprintf(b, "%s Evidence\n\n%s\n", level, fencedBlock(evidence))
+		fmt.Fprintf(b, "%s %s\n\n%s\n", level, evidenceHeading, fencedBlock(evidence))
 	}
+}
+
+// qualityFacts is the field set behind the verification bullets; both
+// renderers draw from it so a new field cannot appear in one deliverable
+// only. Order is the rendered order.
+func qualityFacts(q Quality, showCount bool) []labeledText {
+	// A failed lookup is not an absence: say the fields could not be read, and say
+	// nothing else. A DB error must never turn into a claim about the finding.
+	if q.Unavailable {
+		return []labeledText{{"Verification", "unknown (quality lookup failed — proof strength unavailable)"}}
+	}
+	if q.Missing {
+		return []labeledText{{"Verification", "not assessed (no finding record — quality fields unavailable)"}}
+	}
+	var facts []labeledText
+	if q.RecordID > 0 {
+		facts = append(facts, labeledText{"Finding record", fmt.Sprintf("#%d", q.RecordID)})
+	}
+	facts = append(facts, labeledText{"Verification", verificationLabel(q.Verification)})
+	facts = append(facts, labeledText{"PoE level", fmt.Sprintf("%d", q.PoE)})
+	if showCount {
+		if q.TrafficCount > 0 {
+			facts = append(facts, labeledText{"Proof", fmt.Sprintf("%d bound traffic exchange(s)", q.TrafficCount)})
+		} else {
+			facts = append(facts, labeledText{"Proof", "no bound traffic evidence"})
+		}
+	}
+	if note := oneLine(q.VerificationNote); note != "" {
+		facts = append(facts, labeledText{"Verification note", note})
+	}
+	return facts
 }
 
 // qualityBullets renders the proof-strength bullets (record id, PoE level,
@@ -120,52 +162,52 @@ func writeAssessment(b *strings.Builder, q Quality, evidence, level string, show
 // traffic section can supply the count. Missing and unreadable records have
 // no known proof level or traffic count.
 func qualityBullets(q Quality, showCount bool) string {
+	facts := qualityFacts(q, showCount)
+	if len(facts) == 0 {
+		return ""
+	}
 	var b strings.Builder
-	// A failed lookup is not an absence: say the fields could not be read, and say
-	// nothing else. A DB error must never turn into a claim about the finding.
-	if q.Unavailable {
-		b.WriteString("- **Verification**: unknown (quality lookup failed — proof strength unavailable)\n\n")
-		return b.String()
-	}
-	if q.Missing {
-		b.WriteString("- **Verification**: not assessed (no finding record — quality fields unavailable)\n\n")
-		return b.String()
-	}
-	if q.RecordID > 0 {
-		fmt.Fprintf(&b, "- **Finding record**: #%d\n", q.RecordID)
-	}
-	fmt.Fprintf(&b, "- **Verification**: %s\n", verificationLabel(q.Verification))
-	fmt.Fprintf(&b, "- **PoE level**: %d\n", q.PoE)
-	if showCount {
-		if q.TrafficCount > 0 {
-			fmt.Fprintf(&b, "- **Proof**: %d bound traffic exchange(s)\n", q.TrafficCount)
-		} else {
-			b.WriteString("- **Proof**: no bound traffic evidence\n")
-		}
-	}
-	if note := oneLine(q.VerificationNote); note != "" {
-		fmt.Fprintf(&b, "- **Verification note**: %s\n", note)
+	for _, f := range facts {
+		fmt.Fprintf(&b, "- **%s**: %s\n", f.Label, f.Value)
 	}
 	b.WriteString("\n")
 	return b.String()
+}
+
+// narrativeBlocks renders the two prose attestations, each only when it was
+// actually written — an absent one produces no heading at all, so a reader can
+// never mistake an empty field for an empty claim.
+func narrativeBlocks(q Quality) []labeledText {
+	if q.Missing || q.Unavailable {
+		return nil
+	}
+	var out []labeledText
+	if strings.TrimSpace(q.ConfidenceRationale) != "" {
+		out = append(out, labeledText{"Confidence rationale", q.ConfidenceRationale})
+	}
+	if strings.TrimSpace(q.Counterevidence) != "" {
+		out = append(out, labeledText{"Counterevidence", q.Counterevidence})
+	}
+	return out
 }
 
 // qualityNarrative renders the two prose attestations, each only when it was
 // actually written — an absent one produces no heading at all, so a reader can
 // never mistake an empty field for an empty claim.
 func qualityNarrative(q Quality) string {
-	if q.Missing || q.Unavailable {
-		return ""
-	}
 	var b strings.Builder
-	if strings.TrimSpace(q.ConfidenceRationale) != "" {
-		fmt.Fprintf(&b, "**Confidence rationale**:\n\n%s\n\n", q.ConfidenceRationale)
-	}
-	if strings.TrimSpace(q.Counterevidence) != "" {
-		fmt.Fprintf(&b, "**Counterevidence**:\n\n%s\n\n", q.Counterevidence)
+	for _, blk := range narrativeBlocks(q) {
+		fmt.Fprintf(&b, "**%s**:\n\n%s\n\n", blk.Label, blk.Value)
 	}
 	return b.String()
 }
+
+// The stale-report wording, shared so both deliverables state the same fact in
+// the same words.
+const (
+	staleNoticeLabel = "Outdated report"
+	staleNoticeBody  = "The evidence has changed; the detailed report needs updating."
+)
 
 // staleReportNotice is the one warning both surfaces print when the evidence moved
 // after the report was written. The task report and the findings export both call
@@ -175,7 +217,7 @@ func staleReportNotice(stale bool) string {
 	if !stale {
 		return ""
 	}
-	return "> **Outdated report** — The evidence has changed; the detailed report needs updating.\n\n"
+	return "> **" + staleNoticeLabel + "** — " + staleNoticeBody + "\n\n"
 }
 
 // Only fold a redundant opening title. A different heading, internal headings,
@@ -228,21 +270,23 @@ func detailedReportLimit(body, heading string, limit int) string {
 	return detailedReportShaped(body, heading, limit, nil)
 }
 
-// detailedReportShaped caps body at limit bytes (0 = uncapped), closes any
-// unfinished top-level code fence, and then applies shape, when given, to the
-// text that will actually be rendered. Shaping after the cut keeps any parsing
-// it does bounded by limit rather than by the size a finding's owner chose to
-// store.
-func detailedReportShaped(body, heading string, limit int, shape func(string) string) string {
+// truncationNoticeFmt is the shared truncation sentence; the Markdown surface
+// wraps it in emphasis, the docx surface renders it as an italic run.
+const truncationNoticeFmt = "Detailed report truncated at %d KiB; read the full text from the finding record."
+
+// cappedReportBody is the shared body pipeline behind both renderers: UTF-8
+// hardening, the byte cap with rune-safe back-off, and closing a top-level
+// fence left open at the cut. ok=false means the body was never written and
+// nothing (not even a heading) is rendered. notice is the bare sentence.
+func cappedReportBody(body string, limit int) (text, notice string, ok bool) {
 	if strings.TrimSpace(body) == "" {
-		return ""
+		return "", "", false
 	}
 	// The body is written by the agent and can carry invalid bytes of its own (a
 	// pasted tool output, a decoded attachment). The document is UTF-8 either
 	// way, so they become the replacement character here, once, instead of
 	// shortening the report.
 	s := strings.ToValidUTF8(strings.Trim(body, "\r\n"), "\uFFFD")
-	notice := ""
 	if limit > 0 && len(s) > limit {
 		s = s[:limit]
 		// Back off an incomplete rune at the cut, and only that: the loop is
@@ -252,7 +296,7 @@ func detailedReportShaped(body, heading string, limit int, shape func(string) st
 			s = s[:len(s)-1]
 		}
 		s = strings.TrimRight(s, " \t\r\n")
-		notice = fmt.Sprintf("_Detailed report truncated at %d KiB; read the full text from the finding record._\n\n", limit>>10)
+		notice = fmt.Sprintf(truncationNoticeFmt, limit>>10)
 	}
 	// Close any top-level fence that is still open at the end of the body
 	// (whether introduced by truncation or left open by the author) so the
@@ -260,8 +304,26 @@ func detailedReportShaped(body, heading string, limit int, shape func(string) st
 	if fence := unclosedFence(s); fence != "" {
 		s += "\n" + fence
 	}
+	return s, notice, true
+}
+
+// detailedReportShaped caps body at limit bytes (0 = uncapped), closes any
+// unfinished top-level code fence, and then applies shape, when given, to the
+// text that will actually be rendered. Shaping after the cut keeps any parsing
+// it does bounded by limit rather than by the size a finding's owner chose to
+// store.
+func detailedReportShaped(body, heading string, limit int, shape func(string) string) string {
+	s, notice, ok := cappedReportBody(body, limit)
+	if !ok {
+		return ""
+	}
+	// Shaping after the cut keeps any parsing it does bounded by limit rather
+	// than by the size a finding's owner chose to store.
 	if shape != nil {
 		s = shape(s)
+	}
+	if notice != "" {
+		notice = "_" + notice + "_\n\n"
 	}
 	return heading + "\n\n" + s + "\n\n" + notice
 }

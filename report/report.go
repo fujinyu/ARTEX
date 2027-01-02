@@ -110,6 +110,20 @@ func (c *findingCounts) add(severity string, q Quality) {
 	c.verification[label]++
 }
 
+// verificationSummary renders the counts as sorted "label n" runs joined by
+// " · " ("" when nothing was counted). Both deliverables print it.
+func (c *findingCounts) verificationSummary() string {
+	if len(c.verification) == 0 {
+		return ""
+	}
+	var counts []string
+	for label, count := range c.verification {
+		counts = append(counts, fmt.Sprintf("%s %d", label, count))
+	}
+	sort.Strings(counts)
+	return strings.Join(counts, " · ")
+}
+
 func (c *findingCounts) writeSummary(b *strings.Builder) {
 	b.WriteString("| Severity | Count |\n| --- | ---: |\n")
 	for i, label := range severities {
@@ -119,13 +133,8 @@ func (c *findingCounts) writeSummary(b *strings.Builder) {
 		fmt.Fprintf(b, "| Other / unrated | %d |\n", other)
 	}
 	b.WriteString("\n")
-	if len(c.verification) > 0 {
-		var counts []string
-		for label, count := range c.verification {
-			counts = append(counts, fmt.Sprintf("%s %d", label, count))
-		}
-		sort.Strings(counts)
-		fmt.Fprintf(b, "**Verification**: %s\n\n", strings.Join(counts, " · "))
+	if s := c.verificationSummary(); s != "" {
+		fmt.Fprintf(b, "**Verification**: %s\n\n", s)
 	}
 }
 
@@ -211,19 +220,20 @@ func reportTime(t time.Time) string {
 	return t.Format("2006-01-02 15:04:05 -07:00")
 }
 
-// Markdown renders the report.
-func Markdown(in Input) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Penetration Test Report — %s\n\n", nz(in.Title, "Unnamed task"))
-	fmt.Fprintf(&b, "- **Task goal**: %s\n", nz(in.Goal, "(unspecified)"))
-	fmt.Fprintf(&b, "- **Generated at**: %s\n\n", reportTime(in.GeneratedAt))
+// selectedFindings is one triage-passed finding set with the summary counters
+// already filled and the views ordered by severity rank (stable). Both
+// renderers consume it; the gate must never live inside a renderer.
+type selectedFindings struct {
+	views    []findingView
+	counts   findingCounts
+	excluded int
+}
 
+func selectFindings(in Input) selectedFindings {
+	sel := selectedFindings{views: make([]findingView, 0, len(in.Findings))}
 	// A finding triaged as false positive, duplicate or ignored is not a
 	// vulnerability of this task (the same rule as findings_total and goal
 	// proof), so the deliverable neither counts nor lists it.
-	fs := make([]findingView, 0, len(in.Findings))
-	var counts findingCounts
-	excluded := 0
 	for _, n := range in.Findings {
 		v := parseFinding(n)
 		v.Q = qualityFromRows(n.ID, in.Quality)
@@ -233,39 +243,67 @@ func Markdown(in Input) string {
 			v.Status = row.Status
 		}
 		if db.FindingStatusInvalidatesGoal(v.Status) {
-			excluded++
+			sel.excluded++
 			continue
 		}
-		fs = append(fs, v)
-		counts.add(db.NormalizeSeverity(v.Severity), v.Q)
+		sel.views = append(sel.views, v)
+		sel.counts.add(db.NormalizeSeverity(v.Severity), v.Q)
 	}
+	sort.SliceStable(sel.views, func(i, j int) bool {
+		return severityRank(db.NormalizeSeverity(sel.views[i].Severity)) < severityRank(db.NormalizeSeverity(sel.views[j].Severity))
+	})
+	return sel
+}
+
+// effectiveCVSSVector: the standalone row wins when it is actually readable;
+// a missing row or a failed lookup keeps the node payload's vector.
+func effectiveCVSSVector(f findingView) string {
+	if !f.Q.Missing && !f.Q.Unavailable {
+		return f.Q.CVSSVector
+	}
+	return f.CVSSVector
+}
+
+// assetsSummary renders the asset map for the "- Assets:" line: sorted
+// "type n" pairs, with the two deliberate absences spelled out.
+func assetsSummary(counts map[string]int) string {
+	if counts == nil {
+		return "counts unavailable"
+	}
+	if len(counts) == 0 {
+		return "none recorded"
+	}
+	var types []string
+	for t := range counts {
+		types = append(types, t)
+	}
+	sort.Strings(types)
+	parts := make([]string, 0, len(types))
+	for _, t := range types {
+		parts = append(parts, fmt.Sprintf("%s %d", t, counts[t]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Markdown renders the report.
+func Markdown(in Input) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Penetration Test Report — %s\n\n", nz(in.Title, "Unnamed task"))
+	fmt.Fprintf(&b, "- **Task goal**: %s\n", nz(in.Goal, "(unspecified)"))
+	fmt.Fprintf(&b, "- **Generated at**: %s\n\n", reportTime(in.GeneratedAt))
+
+	sel := selectFindings(in)
+	fs := sel.views
 
 	// summary
 	fmt.Fprintf(&b, "## Summary\n\n")
 	fmt.Fprintf(&b, "- Confirmed findings: **%d**\n", len(fs))
-	if excluded > 0 {
-		fmt.Fprintf(&b, "- Left out after triage (false positive, duplicate or ignored): %d\n", excluded)
+	if sel.excluded > 0 {
+		fmt.Fprintf(&b, "- Left out after triage (false positive, duplicate or ignored): %d\n", sel.excluded)
 	}
-	fmt.Fprintf(&b, "- Assets: ")
-	if in.AssetCounts == nil {
-		b.WriteString("counts unavailable")
-	} else if len(in.AssetCounts) == 0 {
-		b.WriteString("none recorded")
-	}
-	var types []string
-	for t := range in.AssetCounts {
-		types = append(types, t)
-	}
-	sort.Strings(types)
-	for i, t := range types {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		fmt.Fprintf(&b, "%s %d", t, in.AssetCounts[t])
-	}
-	b.WriteString("\n\n")
+	fmt.Fprintf(&b, "- Assets: %s\n\n", assetsSummary(in.AssetCounts))
 	if len(fs) > 0 {
-		counts.writeSummary(&b)
+		sel.counts.writeSummary(&b)
 	}
 
 	// findings
@@ -273,9 +311,6 @@ func Markdown(in Input) string {
 	if len(fs) == 0 {
 		b.WriteString("_No vulnerabilities confirmed this time._\n\n")
 	} else {
-		sort.SliceStable(fs, func(i, j int) bool {
-			return severityRank(db.NormalizeSeverity(fs[i].Severity)) < severityRank(db.NormalizeSeverity(fs[j].Severity))
-		})
 		for i, f := range fs {
 			if i > 0 {
 				b.WriteString("---\n\n")
@@ -284,11 +319,7 @@ func Markdown(in Input) string {
 			fmt.Fprintf(&b, "### %d. %s\n\n", i+1, findingHeading(db.NormalizeSeverity(f.Severity), name))
 			writeFindingSummary(&b, name, f.Summary, false)
 			fmt.Fprintf(&b, "- **Status**: %s\n", nz(f.Status, "Not recorded"))
-			vector := f.CVSSVector
-			if !f.Q.Missing && !f.Q.Unavailable {
-				vector = f.Q.CVSSVector
-			}
-			writeCVSSLine(&b, vector, f.Severity)
+			writeCVSSLine(&b, effectiveCVSSVector(f), f.Severity)
 			b.WriteString("\n")
 			writeAssessment(&b, f.Q, f.PoC, "####", true)
 			b.WriteString(staleReportNotice(f.Q.ReportStale()))

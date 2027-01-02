@@ -195,20 +195,28 @@ func FindingFilename(f *db.DBFinding) string {
 	return name + ".md"
 }
 
-// writeCVSSLine renders the derived CVSS score/rating next to the stored
-// vector. Nothing is written for a finding without a (valid) vector, so
-// unscored findings export exactly as before. Severity is authoritative:
-// when the rating disagrees with it, the line says so instead of hiding it.
-func writeCVSSLine(b *strings.Builder, vector, severity string) {
+// cvssLineText builds the CVSS display line ("" when there is no valid
+// vector). Severity is authoritative: when the rating disagrees with it, the
+// line says so instead of hiding it.
+func cvssLineText(vector, severity string) string {
 	v, err := cvss.Parse(vector)
 	if vector == "" || err != nil {
-		return
+		return ""
 	}
-	fmt.Fprintf(b, "- **CVSS**: %.1f (%s) — %s", v.Score(), v.Rating(), v.String())
+	line := fmt.Sprintf("%.1f (%s) — %s", v.Score(), v.Rating(), v.String())
 	if normalized := db.NormalizeSeverity(severity); normalized != v.Rating() {
-		fmt.Fprintf(b, " (rating differs from severity: %s)", nz(normalized, "unrated"))
+		line += fmt.Sprintf(" (rating differs from severity: %s)", nz(normalized, "unrated"))
 	}
-	b.WriteString("\n")
+	return line
+}
+
+// writeCVSSLine renders the derived CVSS score/rating next to the stored
+// vector. Nothing is written for a finding without a (valid) vector, so
+// unscored findings export exactly as before.
+func writeCVSSLine(b *strings.Builder, vector, severity string) {
+	if line := cvssLineText(vector, severity); line != "" {
+		fmt.Fprintf(b, "- **CVSS**: %s\n", line)
+	}
 }
 
 // FindingsCSV renders a batch of findings as CSV (with a UTF-8 BOM so Excel detects the encoding correctly).
