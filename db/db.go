@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"math"
 	"net/url"
 	"os"
@@ -648,6 +649,9 @@ func openWithMigrations(dsn string, migrations fs.FS) (*DB, error) {
 		// whose own lock request would wait on conn forever.
 		if err := applyMigrations(context.Background(), conn, migrations); err != nil {
 			return fmt.Errorf("apply migrations: %w", err)
+		}
+		if err := d.RefreshKnowledgeVectorState(context.Background()); err != nil {
+			log.Printf("[db] knowledge vector probe failed (staying on keyword layer): %v", err)
 		}
 		if err := d.seedBuiltins(); err != nil {
 			return fmt.Errorf("seed builtins: %w", err)
