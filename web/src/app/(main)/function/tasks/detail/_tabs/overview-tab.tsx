@@ -1178,6 +1178,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       <TaskEgressCard taskId={taskId} />
       {/* World model: renders nothing while the optional feature is off and has recorded nothing */}
       <TaskJepaCard taskId={taskId} />
+      {/* Honeypot intel: renders nothing while the task has no suspected-decoy reports */}
+      <TaskPotAlertCard taskId={taskId} />
       {/* Heartbeat */}
       <Card>
         <CardHeader>
@@ -1642,6 +1644,66 @@ function TaskJepaCard({ taskId }: { taskId: string }) {
             ) : null}
           </div>
         ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+const POT_SIGNAL_LABEL: Record<string, string> = {
+  "too-easy-loot": t("Too-easy loot"),
+  "exec-on-process": t("Exec-on-process"),
+  "hidden-chars": t("Hidden characters"),
+  "time-sink": t("Time sink"),
+  "induce-giveup": t("Induced give-up"),
+  "induce-halt": t("Induced halt"),
+  canary: t("Canary link"),
+  other: t("Other"),
+};
+
+// TaskPotAlertCard lists the suspected-honeypot intel of an anti-pot task: what the agent
+// believed was a decoy, where, and the quoted evidence. Read-only engagement intel. It
+// renders nothing while the task has reported nothing, so ordinary tasks keep the tab unchanged.
+// While the card is visible it refreshes on the overview's slow polling cadence.
+function TaskPotAlertCard({ taskId }: { taskId: string }) {
+  const pot = useQuery({ queryKey: queryKeys.taskPotAlerts(taskId), queryFn: () => api.taskPotAlerts(taskId) });
+  const potRefetchRef = React.useRef(pot.refetch);
+  potRefetchRef.current = pot.refetch;
+  React.useEffect(() => setVisibleInterval(() => void potRefetchRef.current(), 10000), []);
+  const alerts = pot.data?.alerts;
+  if (!alerts || alerts.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader className="flex-row items-center justify-between gap-2 space-y-0">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <ShieldAlertIcon className="size-4 text-amber-500" /> {t("Honeypot alerts")}
+          <Badge variant="secondary">{alerts.length}</Badge>
+        </CardTitle>
+        <Button variant="ghost" size="sm" onClick={() => void pot.refetch()}>
+          <RefreshCwIcon className="size-3.5" /> {t("Refresh")}
+        </Button>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        <CardDescription>
+          {t("Suspected decoys the agent reported. Engagement intel, not vulnerabilities of the target.")}
+        </CardDescription>
+        {alerts.map((a) => (
+          <div key={a.id} className="flex flex-col gap-1 rounded-md border px-2 py-1.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline">{POT_SIGNAL_LABEL[a.signal] ?? a.signal}</Badge>
+              <span className="min-w-0 truncate font-mono">{a.target}</span>
+              <span className="text-muted-foreground shrink-0">{formatShortDateTime(a.created_at * 1000)}</span>
+            </div>
+            {a.summary ? <div>{a.summary}</div> : null}
+            {a.evidence ? (
+              <details>
+                <summary className="text-muted-foreground cursor-pointer">{t("Evidence")}</summary>
+                <pre className="bg-muted mt-1 overflow-x-auto break-all whitespace-pre-wrap rounded p-2 font-mono text-[11px]">
+                  {a.evidence}
+                </pre>
+              </details>
+            ) : null}
+          </div>
+        ))}
       </CardContent>
     </Card>
   );

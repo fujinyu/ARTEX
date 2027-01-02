@@ -65,6 +65,8 @@ export type CreateTaskForm = {
   targetGateMode: "auto" | "on" | "off";
   /** Turbo mode: approvals of this task are accepted automatically; on by default. */
   turbo: boolean;
+  /** Anti-pot mode: the task may target a honeypot; off by default (requires the mandatory sandbox). */
+  antiPot: boolean;
   /** Test accounts declared at creation (#3); an empty password = the agent registers that account and records it. */
   credentials: TaskCredentialInput[];
 };
@@ -136,6 +138,7 @@ export const initialCreateTaskForm: CreateTaskForm = {
   interceptRules: [],
   targetGateMode: "auto",
   turbo: true,
+  antiPot: false,
   credentials: [],
 };
 

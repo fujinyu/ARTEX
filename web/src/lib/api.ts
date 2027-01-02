@@ -402,6 +402,17 @@ export type TaskJepaView = {
   surprises: TaskJepaSurprise[];
 };
 
+// PotAlert is one suspected-honeypot intel fact of an anti-pot task (GET /tasks/{id}/pot-alerts);
+// evidence is target-side text, sanitized and length-bounded at write time.
+export type PotAlert = {
+  id: number;
+  signal: string;
+  target: string;
+  summary: string;
+  evidence: string;
+  created_at: number;
+};
+
 type ProfileReload = { active_profile_reload?: "applied" | "inactive" | "failed" };
 
 export class UnconfirmedTaskCreationError extends Error {}
@@ -476,6 +487,7 @@ export const api = {
     credentials?: TaskCredentialInput[];
     targetGate?: boolean; // omitted = backend default (on for scoped tasks); false = explicit opt-out
     turbo?: boolean; // omitted = off
+    antiPot?: boolean; // omitted = off: anti-pot mode (deception-aware agent, mandatory sandbox)
   }) => {
     // A pre-profile panel would silently ignore an extra field on POST /tasks.
     const heavy = input.workerMemoryProfile === "heavy";
@@ -499,6 +511,7 @@ export const api = {
       credentials: input.credentials ?? [], // test accounts declared at creation; an empty password = the agent generates and records it (#3)
       target_gate: input.targetGate, // undefined is dropped by JSON.stringify: the backend then defaults it on for scoped tasks
       turbo: input.turbo, // undefined is dropped by JSON.stringify, so an untouched form sends the same payload as before
+      anti_pot: input.antiPot, // same drop rule: an untouched form keeps the backend default (off)
     });
     const profile = task?.worker_memory_profile;
     const confirmed = heavy ? profile === "heavy" : profile === undefined || profile === "standard";
@@ -729,6 +742,8 @@ export const api = {
   taskEgress: (id: string) => get<TaskEgressView>(`/tasks/${id}/egress`),
   // World model status, counters, calibration and latest surprises of this task (read-only, always 200).
   taskJepa: (id: string) => get<TaskJepaView>(`/tasks/${id}/jepa`),
+  // Suspected-honeypot intel of an anti-pot task (report chapter data), newest first.
+  taskPotAlerts: (id: string) => get<{ alerts: PotAlert[] }>(`/tasks/${id}/pot-alerts`),
   // Manually add one test scope row (kind=company/root_domain/subdomain/ip/cidr).
   addTaskScope: (id: string, kind: string, value: string, reason?: string) =>
     post<TaskScopeRow>(`/tasks/${id}/scope`, { kind, value, reason }),

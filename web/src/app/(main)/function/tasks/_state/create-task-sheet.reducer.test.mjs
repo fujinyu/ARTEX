@@ -9,6 +9,19 @@ test("defaults to goal mode with web_api profile, coverage enabled, and turbo en
   assert.equal(initialCreateTaskSheetState.form.coverageProfile, "web_api");
   assert.equal(initialCreateTaskSheetState.form.coverageEnabled, true);
   assert.equal(initialCreateTaskSheetState.form.turbo, true);
+  assert.equal(initialCreateTaskSheetState.form.antiPot, false);
+});
+
+test("antiPot toggles with the form and resets on taskCreated", () => {
+  const draft = reduce([
+    { type: "openChanged", open: true },
+    { type: "formFieldChanged", patch: { antiPot: true } },
+  ]);
+  assert.equal(draft.form.antiPot, true);
+  const off = reduce([{ type: "formFieldChanged", patch: { antiPot: false } }], draft);
+  assert.equal(off.form.antiPot, false);
+  const s = reduce([{ type: "taskCreated", submitted: draft.form }], draft);
+  assert.equal(s.form.antiPot, false);
 });
 
 test("switching to coverage mode forces coverageEnabled on; disabling coverage resets mode to goal", () => {

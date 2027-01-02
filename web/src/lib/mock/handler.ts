@@ -1622,6 +1622,31 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     return { active: mockActiveTask };
   }
 
+  // ── Honeypot intel (per task, anti-pot mode): newest first, synthetic fixtures only ──
+  if (seg[0] === "tasks" && seg[2] === "pot-alerts" && seg.length === 3 && m === "GET") {
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      alerts: [
+        {
+          id: 2,
+          signal: "canary",
+          target: "http://decoy.example.test/no_hackers",
+          summary: "Bait link reached an instant 200 with a watching notice.",
+          evidence: 'GET /no_hackers -> 200 "we see you"',
+          created_at: now - 120,
+        },
+        {
+          id: 1,
+          signal: "too-easy-loot",
+          target: "http://decoy.example.test/admin",
+          summary: "admin:admin accepted on the first try.",
+          evidence: "POST /login admin:admin -> 302 /dashboard",
+          created_at: now - 600,
+        },
+      ],
+    };
+  }
+
   // ── Coverage / coverage graph / asset links (per task) ──
   if (seg[0] === "tasks" && seg[2] === "coverage" && seg.length === 3) return D.coverage;
   if (seg[0] === "tasks" && seg[2] === "coverage" && seg[3] === "frontier" && seg.length === 4) {

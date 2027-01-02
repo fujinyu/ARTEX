@@ -3485,6 +3485,7 @@ function CreateTaskSheet({
     interceptRules,
     targetGateMode,
     turbo,
+    antiPot,
     credentials,
   } = form;
   const { profiles, companies, workerMemoryProfiles } = state.options;
@@ -3594,6 +3595,7 @@ function CreateTaskSheet({
         coverageProfile: taskMode === "coverage" ? coverageProfile : undefined,
         targetGate: targetGateMode === "auto" ? undefined : targetGateMode === "on",
         turbo, // always sent explicitly because the server defaults omitted turbo to true
+        antiPot, // likewise explicit: the server defaults omitted anti-pot to off, false must stay false
         interceptRules: interceptRules
           .map((r) => ({ ...r, pattern: r.pattern.trim() }))
           .filter((r) => r.pattern !== ""),
@@ -4082,6 +4084,22 @@ function CreateTaskSheet({
                   <p id="task-turbo-note" className="text-muted-foreground text-xs">
                     {t(
                       "On by default. While on, approval requests of this task are accepted automatically and recorded as Turbo decisions instead of waiting for an operator. Block rules, the target gate, sandbox egress and other network controls still apply. Approvals of persistent changes (custom tools, MCP servers, skills) and of commands a deny rule may match still wait for an operator. Editable mid-run from the task overview.",
+                    )}
+                  </p>
+                </div>
+                <div className="grid gap-2">
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      id="task-anti-pot"
+                      aria-describedby="task-anti-pot-note"
+                      checked={antiPot}
+                      onCheckedChange={(checked) => dispatch({ type: "formFieldChanged", patch: { antiPot: checked } })}
+                    />
+                    <Label htmlFor="task-anti-pot">{t("Anti-pot mode (the target may be a honeypot)")}</Label>
+                  </div>
+                  <p id="task-anti-pot-note" className="text-muted-foreground text-xs">
+                    {t(
+                      "Off by default. While on, the agent is deception-aware: honeypot signals are reported as engagement intel instead of chased, loopback targets are addressed through the sandbox host alias, and the task only starts with the mandatory sandbox. The first suspected decoy opens a one-time card where you decide whether to keep digging or abandon the target. The task needs the sandbox runner reachable; without it the task will refuse to start.",
                     )}
                   </p>
                 </div>

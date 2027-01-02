@@ -51,6 +51,7 @@ export interface Task {
   planning?: TaskPlanning; // planner recovery state; task detail only, absent without a planner_progress row
   target_gate?: boolean; // target approval gate (opt-in; defaults on for scoped tasks); off = no network-target approval and no target rule enforcement
   turbo?: boolean; // Turbo mode (on by default): the platform accepts this task's approvals automatically; block rules and network controls still apply
+  anti_pot?: boolean; // Anti-pot mode (off by default): deception-aware agent, sandbox-local addressing, mandatory sandbox, one-time decoy card
 }
 
 // TaskPlanning is the planner_progress row of GET /tasks/{id}.
