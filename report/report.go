@@ -23,6 +23,10 @@ type Input struct {
 
 	Residual *db.CoverageResidual // the open cells of a coverage-mode task, nil otherwise
 
+	// PotAlerts are the task's suspected-honeypot intel facts (anti-pot mode);
+	// nil or empty omits the chapter.
+	PotAlerts []db.PotAlert
+
 	// Quality carries the standalone findings-row data (poe level, verification
 	// state, the two attestations, both evidence versions and the reporter-written
 	// body) keyed by finding node id, from the report's single quality lookup. The
@@ -293,6 +297,7 @@ func Markdown(in Input) string {
 				reportMaxReportBytes, func(s string) string { return reindentMarkdownHeadings(s, 4) }))
 		}
 	}
+	writePotAlerts(&b, in.PotAlerts)
 
 	if c := in.Coverage; c != nil {
 		fmt.Fprintf(&b, "## Coverage gaps\n\n")
@@ -312,6 +317,37 @@ func Markdown(in Input) string {
 	writeResidual(&b, in.Residual)
 
 	return b.String()
+}
+
+// writePotAlerts renders the engagement-intel chapter: decoys the agent
+// identified. These are not findings — no CVSS, no status — and the evidence
+// quotes target-side text, so it is rendered inside a fence that hostile
+// content cannot escape (same guard as the finding report body).
+func writePotAlerts(b *strings.Builder, alerts []db.PotAlert) {
+	if len(alerts) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "## Identified countermeasures / honeypots\n\n")
+	fmt.Fprintf(b, "_Engagement intel: decoys the agent identified. These are not vulnerabilities of the target._\n\n")
+	for i, a := range alerts {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(b, "### %d. %s\n\n", i+1, a.Signal)
+		fmt.Fprintf(b, "- **Target**: %s\n", a.Target)
+		if a.Summary != "" {
+			fmt.Fprintf(b, "- **Summary**: %s\n", a.Summary)
+		}
+		// A wrapper fence longer than any backtick run inside the quote keeps
+		// hostile fences inert: an inner fence can neither close nor outlast the
+		// wrapper, so the chapter below stays outside the code block.
+		fence := "```"
+		for strings.Contains(a.Evidence, fence) {
+			fence += "`"
+		}
+		fmt.Fprintf(b, "- **Evidence**:\n\n%s\n%s\n%s\n", fence, a.Evidence, fence)
+	}
+	b.WriteString("\n")
 }
 
 // writeResidual lists what a coverage-mode task did not cover and why, so that a
