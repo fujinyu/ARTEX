@@ -175,8 +175,9 @@ narration).
   default empty format's md response is asserted), the zero-findings
   copy lacks a docx-side assertion (behavior at `report/docx.go:147`,
   md-side assertion at `report/report_test.go:557`, same wording on
-  both sides) parked as a follow-up test item, and the
-  disposition→meaning table duplication parked for a cleanup pass.
+  both sides) parked as a follow-up test item. The disposition→meaning
+  table duplication was converged into `residualDispositions` by the
+  final cleanup commit.
 - All examples and test fixtures are synthetic: targets are
   demo.example.test / decoy.example.test / a.test, versions 9.9.9-test /
   9.9.9-sample. No real targets, customers or credentials anywhere in
