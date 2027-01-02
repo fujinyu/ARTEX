@@ -33,6 +33,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/knowledgebase"
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
@@ -5141,6 +5142,29 @@ func (s *Server) settingsPayloadContext(ctx context.Context) map[string]any {
 			egressUpstreamProxyConfigured = &configured
 		}
 	}
+	// Knowledge embedder echo. The api key is never returned in clear: only a
+	// presence flag. A read failure falls back to the safe default rather than
+	// failing the read-only settings page.
+	embedMode := knowledgebase.ModeOff
+	if v, ok, err := s.m.pg.GetSetting(db.SettingKnowledgeEmbedMode); err == nil && ok && v != "" {
+		embedMode = v
+	}
+	embedKeySet := false
+	if v, ok, _ := s.m.pg.GetSetting(db.SettingKnowledgeEmbedAPIKey); ok {
+		embedKeySet = strings.TrimSpace(v) != ""
+	}
+	embedBaseURL, embedModel := "", ""
+	if v, ok, _ := s.m.pg.GetSetting(db.SettingKnowledgeEmbedBaseURL); ok {
+		embedBaseURL = v
+	}
+	if v, ok, _ := s.m.pg.GetSetting(db.SettingKnowledgeEmbedModel); ok {
+		embedModel = v
+	}
+	var embedProfileID int64
+	if v, ok, _ := s.m.pg.GetSetting(db.SettingKnowledgeEmbedProfileID); ok {
+		embedProfileID, _ = strconv.ParseInt(v, 10, 64)
+	}
+	vectorAvailable, _ := s.m.pg.KnowledgeVectorAvailable(ctx)
 	return map[string]any{
 		"traffic_capture":                  s.m.TrafficEnabled(),
 		"traffic_retention_days":           trafficRetentionDays(s.m.pg),
@@ -5186,6 +5210,14 @@ func (s *Server) settingsPayloadContext(ctx context.Context) map[string]any {
 		"notify_assets_max_shown":  limits.AssetsShown,
 		// Effective target noise profile (off by default): the stored setting, else ARTEX_NOISE_PROFILE.
 		"noise_profile": egress.CurrentProfile().Name,
+		// Knowledge-base embedder: mode echo (lowercased), profile/base/model, a presence
+		// flag instead of the api key, and the pgvector availability reported by the probe.
+		"knowledge_embed_mode":       embedMode,
+		"knowledge_embed_profile_id": embedProfileID,
+		"knowledge_embed_base_url":   embedBaseURL,
+		"knowledge_embed_model":      embedModel,
+		"knowledge_embed_key_set":    embedKeySet,
+		"knowledge_vector_available": vectorAvailable,
 	}
 }
 
@@ -5269,6 +5301,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		notifySettingsPatch
 		// Target noise profile: off|quiet|balanced|aggressive; null = unchanged. Applies to the next request, no agent rebuild.
 		NoiseProfile *string `json:"noise_profile"`
+		// Knowledge-base embedder (batch-5 RAG). Mode is off|profile|direct (stored lowercased); profile_id
+		// points at an llm_profiles row serving the embedding contract (direct mode ignores it); base_url/model
+		// apply in direct mode; api_key is write-only (echoed as knowledge_embed_key_set, never in clear).
+		KnowledgeEmbedMode      *string `json:"knowledge_embed_mode"`
+		KnowledgeEmbedProfileID *int64  `json:"knowledge_embed_profile_id"`
+		KnowledgeEmbedBaseURL   *string `json:"knowledge_embed_base_url"`
+		KnowledgeEmbedAPIKey    *string `json:"knowledge_embed_api_key"`
+		KnowledgeEmbedModel     *string `json:"knowledge_embed_model"`
 	}
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -5299,6 +5339,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		{"python_interpreter", req.PythonInterp},
 		{"notify_public_base_url", req.PublicBaseURL},
 		{"noise_profile", req.NoiseProfile},
+		{"knowledge_embed_mode", req.KnowledgeEmbedMode},
+		{"knowledge_embed_base_url", req.KnowledgeEmbedBaseURL},
+		{"knowledge_embed_api_key", req.KnowledgeEmbedAPIKey},
+		{"knowledge_embed_model", req.KnowledgeEmbedModel},
 	} {
 		if f.value != nil && strings.ContainsRune(*f.value, 0) {
 			writeErr(w, 400, f.name+" must not contain a NUL character")
@@ -5333,6 +5377,28 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Knowledge embedder settings fail closed before any write, JEPA-style: an
+	// unrecognised mode or a malformed endpoint would leave the embedder reading
+	// a broken configuration at run time rather than rejecting the save here.
+	knowledgeEmbedMode := ""
+	if req.KnowledgeEmbedMode != nil {
+		knowledgeEmbedMode = strings.ToLower(*req.KnowledgeEmbedMode)
+		if _, ok := knowledgebase.ParseEmbedMode(knowledgeEmbedMode); !ok {
+			writeErr(w, 400, "knowledge_embed_mode must be off, profile or direct")
+			return
+		}
+	}
+	if req.KnowledgeEmbedBaseURL != nil && *req.KnowledgeEmbedBaseURL != "" {
+		u, err := url.Parse(*req.KnowledgeEmbedBaseURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			writeErr(w, 400, "knowledge_embed_base_url must be an http(s) URL")
+			return
+		}
+	}
+	if req.KnowledgeEmbedProfileID != nil && *req.KnowledgeEmbedProfileID <= 0 {
+		writeErr(w, 400, "knowledge_embed_profile_id must be positive")
+		return
+	}
 	// Triage settings are checked before either is stored. A profile id that does
 	// not exist resolves to "off" at run time, which reads as a broken dedup rather
 	// than as a rejected setting; a threshold outside 0..1 is silently ignored by
@@ -5356,6 +5422,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	// A masked placeholder echoed back keeps the stored secret, like null.
 	req.BraveKey, req.TavilyKey, req.KeenableKey = keepIfMasked(req.BraveKey), keepIfMasked(req.TavilyKey), keepIfMasked(req.KeenableKey)
 	req.WebSearchProxy, req.GlobalProxy = keepIfMasked(req.WebSearchProxy), keepIfMasked(req.GlobalProxy)
+	req.KnowledgeEmbedAPIKey = keepIfMasked(req.KnowledgeEmbedAPIKey)
 	if req.TrafficRetentionDays != nil && (*req.TrafficRetentionDays < 0 || *req.TrafficRetentionDays > maxTrafficRetentionDays) {
 		writeErr(w, 400, fmt.Sprintf("traffic_retention_days must be between 0 and %d", maxTrafficRetentionDays))
 		return
@@ -5397,6 +5464,23 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if req.ProxyCheckURL != nil {
 		// Read per check, so no rebuild: it only changes what the next check fetches.
 		values[settingProxyCheckURL] = proxyCheckURL
+	}
+	if knowledgeEmbedMode != "" {
+		values[db.SettingKnowledgeEmbedMode] = knowledgeEmbedMode
+	}
+	if req.KnowledgeEmbedProfileID != nil {
+		values[db.SettingKnowledgeEmbedProfileID] = strconv.FormatInt(*req.KnowledgeEmbedProfileID, 10)
+	}
+	if req.KnowledgeEmbedBaseURL != nil {
+		values[db.SettingKnowledgeEmbedBaseURL] = *req.KnowledgeEmbedBaseURL
+	}
+	// A masked placeholder was turned into nil by keepIfMasked above, so a
+	// non-nil key here is an explicit value: it seals through the whitelist.
+	if req.KnowledgeEmbedAPIKey != nil {
+		values[db.SettingKnowledgeEmbedAPIKey] = *req.KnowledgeEmbedAPIKey
+	}
+	if req.KnowledgeEmbedModel != nil {
+		values[db.SettingKnowledgeEmbedModel] = *req.KnowledgeEmbedModel
 	}
 	// The constraint and noa switches are read per round or run, so they need no rebuild.
 	for key, v := range map[string]*bool{
