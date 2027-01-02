@@ -206,6 +206,16 @@ embedder 配置全部 settings 键（`SetSettingsAtomic` 原子保存；枚举�
 - **零新环境变量**：embedder 配置全走 settings + UI；`.env.example` 与
   `config.example.json` 不动。
 
+> **勘误（PR-5a 实施核实，2027-01-02）**
+> 1. CI 面无 service 镜像可换：ci.yml 用的是 GitHub runner 预装 PostgreSQL
+>    （`&start-postgres`，注释明示为避免匿名 registry 限流）。CI 零改动；
+>    向量路径在本机 compose + pgvector 验证，CI 恒走 spec §6 的降级形态。
+> 2. TEI CPU 路线钉定为 `cpu-1.9@sha256:2538ea1c…`（index 仅含
+>    linux/amd64；cpu-2.x 系已停发 CPU 镜像）。arm64 走 remote direct
+>    模式，不引入 Ollama 备选。
+> 3. deploy/helm/ 下没有 README：同步面为 values.yaml 注释与 docs/OPS.md
+>    的升级小节（PR-5a 已落）。
+
 ## 10. 公开面增量清单
 
 - 6 个 HTTP 端点（perms 表登记，admin 档）；
