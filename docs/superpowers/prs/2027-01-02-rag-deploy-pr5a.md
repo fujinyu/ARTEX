@@ -8,7 +8,7 @@
 
 ---
 
-## 实际 commit 切分（按序，git log --oneline fed64013..HEAD 实录）
+## 实际 commit 切分（按任务归组；真实时序见 `git log --oneline --reverse fed64013..HEAD`，本表不含本草稿提交与其后的措辞修订提交）
 
 | Commit | 归属 | 内容 |
 |---|---|---|
@@ -32,8 +32,9 @@
 
 The knowledge-base migration (batch-5 design spec §9) needs the pgvector
 extension, and the deployment surface ships a plain
-`postgres:16-alpine@sha256:e7642…` at five separate pins (three compose
-files, the Helm values, and a bare tag in install.sh). A partial bump
+`postgres:16-alpine` at five separate references — four digest-pinned with
+`sha256:e7642…` (three compose files and the Helm values) and a bare tag
+in install.sh. A partial bump
 would leave some installs on a plain postgres whose migration silently
 takes the degraded (no-vector) path. Local self-hosted operators also
 had no pinned way to run embeddings without sending text to a remote
@@ -57,7 +58,8 @@ up` never starts by default.
 - Bundled DB image swap at all six references (docker-compose.yml,
   docker-compose.ghcr.yml, docker-compose.orbstack.yml data-init reusing
   the base image, deploy/helm/artex/values.yaml, install.sh — the latter
-  moves from a bare `postgres:16-alpine` tag to tag+digest). Existing
+  moves from a bare `postgres:16-alpine` tag to tag+digest; plus the
+  matching pin constant in sandbox/compose_db_pins_test.go). Existing
   deployments cannot attach the old data volume (PostgreSQL 16→17 on-disk
   format + collation change): upgrade is dump and restore, four steps,
   documented in docs/OPS.md "Upgrading the bundled database to the
@@ -109,7 +111,8 @@ up` never starts by default.
 - [x] `bash -n install.sh` — clean. `scripts/test-verify.sh` — ok
       (web CI parity / failure reporting / ARTEX_GO_TEST_P / gofmt
       working-tree checks).
-- [x] `git diff --stat fed64013..HEAD` — 13 files, all attributable:
+- [x] `git diff --stat fed64013..HEAD` — 13 files (this count excludes the
+      draft commit itself; 14 files at the current HEAD), all attributable:
       9 files to this PR (compose ×3, values.yaml, postgres.yaml,
       install.sh, sandbox test, docs/OPS.md, spec) + 4 files from the
       two batch-4 commits riding the same branch (report/*, docx PR
@@ -124,7 +127,7 @@ up` never starts by default.
 
 ## Notes
 
-- Operated decision left open: whether to add a one-line pgvector
+- Operator decision left open: whether to add a one-line pgvector
   upgrade caveat to deploy/helm/artex/README.md. The README is
   image-agnostic with no stale postgres refs, and touching it is
   outside the operator-approved helm scope for this plan; the OPS
