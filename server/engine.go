@@ -1367,6 +1367,13 @@ func (e *Engine) Run(ctx context.Context, t *Task) bool {
 		log.Printf("[sandbox] refusing to start task %s: %v", t.ID, err)
 		return false
 	}
+	if t.AntiPot && e.sandboxMode != sandbox.ModeRequired {
+		// Anti-pot tasks promise the agent isolated execution (the deception
+		// block says so); without the required sandbox there is no local
+		// fallback — refuse to start, same posture as the readiness check above.
+		log.Printf("[sandbox] refusing to start anti-pot task %s: sandbox mode %q, required", t.ID, e.sandboxMode)
+		return false
+	}
 	return e.runAdmitted(ctx, t)
 }
 
